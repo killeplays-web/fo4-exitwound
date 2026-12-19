@@ -53,8 +53,6 @@ namespace
 		float quickDuration{ 1.2f };
 		float overviewDrift{ 3.0f };      // overview: degrees per second the camera drifts
 		bool  showPlayer{ true };         // first person: show your character during the killcam (switch to third person and back)
-		bool  fireAnim{ false };          // EXPERIMENTAL: make your third person body play a shot when a gun killcam starts (else it stands idle)
-		std::string fireEvent{ "weaponFire" };  // the animation graph event sent for that
 		float duration{ 2.6f };           // real seconds
 		float slowMotion{ 8.0f };         // game speed during the killcam, percent
 		float flightSpeed{ 1.0f };        // game speed while a real bullet is in the air (killing shot), percent
@@ -200,10 +198,6 @@ namespace
 				F("fQuickDuration", g_cfg.quickDuration);
 				F("fOverviewDrift", g_cfg.overviewDrift);
 				B("bShowPlayer", g_cfg.showPlayer);
-				B("bFireAnim", g_cfg.fireAnim);
-				if (key == "sFireEvent" && !val.empty()) {
-					g_cfg.fireEvent = val;
-				}
 				F("fTilt", g_cfg.tilt);
 				F("fBulletSpin", g_cfg.bulletSpin);
 				B("bHideHUD", g_cfg.hideHUD);
@@ -300,11 +294,10 @@ namespace
 	void LoadConfig()
 	{
 		g_cfg = Config{};
-		const bool defaults = ReadIni("Data/MCM/Config/ExitWound/settings.ini");
-		const bool user = ReadIni("Data/MCM/Settings/ExitWound.ini");
+		ReadIni("Data/MCM/Config/ExitWound/settings.ini");
+		ReadIni("Data/MCM/Settings/ExitWound.ini");
 		ValidateConfig();
 		(void)0;
-		static constexpr const char* kSmooth[4]{ "off", "light", "medium", "heavy" };
 		(void)0;
 	}
 

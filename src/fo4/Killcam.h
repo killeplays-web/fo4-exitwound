@@ -654,7 +654,7 @@ namespace
 				}
 				g_rd.over = 0;
 				++g_rd.calms;
-				const int bodies = SetVelocity(ref, v * (kCalm / speed));
+				SetVelocity(ref, v * (kCalm / speed));
 				(void)0;
 			}
 		}
@@ -700,7 +700,7 @@ namespace
 
 		// End the killcam and give everything back. a_loading: a save is being loaded (the game resets the
 		// camera itself, so it's left alone).
-		void End(const char* a_why, bool a_loading = false)
+		void End(const char* /*a_why*/, bool a_loading = false)
 		{
 			if (!g_active.exchange(false)) {
 				return;
@@ -1116,21 +1116,6 @@ namespace
 			}
 		}
 
-		// Your character stands idle in the killcam: the first person view doesn't run the third person
-		// animations, and the kill is only decided after the shot is long over. Optionally (Fire animation, off
-		// by default) the third person body is sent the graph event for a shot, so it fires in slow motion.
-		void PlayFireAnim()
-		{
-			auto player = RE::PlayerCharacter::GetSingleton();
-			if (g_run.keepControl || !g_cfg.fireAnim || !player || g_run.kind != 0 || !g_run.playerWeaponDrawn || g_cfg.fireEvent.empty()) {
-				return;
-			}
-			const bool ok = player->NotifyAnimationGraph(RE::BSFixedString(g_cfg.fireEvent.c_str()));
-			if (!ok) {
-				(void)0;
-			}
-		}
-
 		// a_kind: 0 gun, 1 melee, 2 explosive
 		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, const char* a_reason)
 		{
@@ -1274,9 +1259,6 @@ namespace
 			}
 			Controls::Set(true, keep);
 
-			if (keep || (!switchedToThird && startId == RE::CameraStates::k3rdPerson)) {
-				PlayFireAnim();  // your third person body is on screen (when the free camera has to wait for it, Update does this)
-			}
 			g_run.camera = CameraName(p);
 			(void)0;
 			return true;
@@ -1529,7 +1511,6 @@ namespace
 				}
 				g_run.enteredFree = true;
 				g_run.start = nowT;  // the shot starts now
-				PlayFireAnim();      // (your third person body is drawn now)
 				g_run.shotTime = 0.0f;
 				std::scoped_lock lock(g_poseLock);
 				g_poseStart = nowT;
