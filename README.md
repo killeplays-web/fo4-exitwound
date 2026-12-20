@@ -1,8 +1,28 @@
-# Exit Wound — revised source build
+# Exit Wound 0.8.0
 
-This revision defaults to continuous controls, tracks hold/release events, extends death aftermath on recent player hits, and smooths time changes. The MCM is reorganized into six pages. Debug logging and delayed camera verification were removed; essential warnings remain. True Third Person retains its existing compatibility restriction. Existing MCM overrides may need resetting. The controller and corpse hit behavior require in-game testing.
+## Firing replay
 
-# EXIT WOUND (v0.6.1)
+In **Gameplay**, choose **When someone dies** and enable **Show your character**. The new **Firing replay** dropdown controls a 0.48-second side shot before the selected camera. Hold-to-slow stretches it with the rest of the scene.
+
+| Mode | What you see |
+| --- | --- |
+| Auto (default) | Live firing takes priority. Otherwise the camera shows captured third-person upper-body motion or a small recoil movement when no usable samples exist. |
+| Recorded only | Uses live firing or captured motion. Skips the close-up if neither is available. |
+| Off | Keeps the previous camera sequence. |
+
+Exit Wound samples nine upper-body rotations for up to 225 ms after a third-person trigger press. It blends motion relative to the first sample into the current pose. First-person arms cannot supply a matching third-person clip. The feature does not recreate muzzle flashes, sound, shell ejection or the original weapon animation track.
+
+A new press, a reload, a weapon switch or a blocked camera can end the close-up early. It requires a recent player gun hit with a matching equipped weapon and a compatible skeleton. Power armor, predicted shots in flight and quick realtime VATS bypass it. True Third Person still forces the free camera. Follow-up fire may be unavailable in that mode.
+
+## Compatibility checks
+
+The plugin never sends a synthetic firing event. RecoilJiggle 0.7.9 can use the standard firing tag for a recoil pulse. Modern Weapon Behavior 3.1.0 checks the tag in its sighted bolt handler. A graph input may be ignored or routed differently by different weapons. This build avoids that dependency.
+
+For an in-game comparison, use a single-projectile semi-automatic gun, a full magazine, **Any kill** at 100% and a clear space beside the player. Compare Off and Auto under identical conditions. One tap should cost the same ammunition, play the same number of reports and cause the same number of impacts in both runs. Check reload and bolt timing and try a second press during the close-up. Test first and third person separately. Restore the chance setting afterward.
+
+## Build
+
+Extract the source at the repository root including the hidden .github folder and commit. The Windows workflow builds the plugin and runs the portable tests. The **ExitWound** artifact contains the files for the mod manager. The source archive itself is not installable as a mod. The replay needs in-game validation with your animation and camera mods.
 
 Cinematic killcams for Fallout 4 (runtime 1.11.240, F4SE 0.7.9), as a native F4SE plugin: no scripts, no
 plugin file, no records to conflict with.
@@ -21,7 +41,7 @@ When you kill something, the world drops into slow motion and the camera takes o
 - **Camera distance**: how far shots stand back, and the furthest the overview may go, so nothing looks
   too far out. **Camera shake**: handheld, idle sway (a slow wandering drift), impact, or handheld + impact.
 - **Third person during VATS** (optional): realtime VATS, Fallout's VATS or both; back to first person after.
-- **Smooth VATS camera** (optional, Kills page): in third person during realtime VATS the view follows with a
+- **Smooth VATS camera** (optional, Compatibility page): in third person during realtime VATS the view follows with a
   delay instead of snapping each time the view lock or Gun Fu turns you onto a new target; the camera turns
   around you by the same amount, so you stay in frame.
 - **Realtime VATS killcams**: full, quick (back to the fight sooner, Gun Fu keeps flowing) or last enemy only.
@@ -31,15 +51,12 @@ When you kill something, the world drops into slow motion and the camera takes o
 
 Everything is set in-game: Pause menu -> Mod Config -> **Exit Wound**. Changes apply when you close the menu.
 
-- **Kills**: which kills get a killcam, and how often.
-- **Timing**: how long a killcam lasts. A killcam is three parts, one after the other: **the shot** (Shot
-  length, at Shot speed), **the death** playing out (at Death speed, until the body lies still) and **the glide
-  back** to your view. The page shows a worked example.
-- **Cameras**: which camera films the kill. The names are the same everywhere: in the menu, in the log and in
-  **Show which camera** (Advanced page), which puts a message on screen after each killcam with the camera's
-  name and how long each part took. The debug log has the same line ("killcam ended ...: Wall camera | shot
-  2.5 s + death 4.1 s + glide 0.5 s = 7.1 s").
-- **Look**: framing, lens (field of view moves, tilt), camera shake, widescreen and the HUD.
+- **Gameplay** sets triggers, camera timing, controls and replay.
+- **Slow motion** sets playback speeds, hold input and the return to gameplay.
+- **Cameras** selects the angle and framing.
+- **Visuals** controls lens movement, shake, bars and the HUD.
+- **Compatibility** covers VATS and third-person options.
+- **Advanced** adjusts the remaining limits, camera distances and kill conditions.
 
 ## What it does
 
@@ -54,12 +71,12 @@ Everything is set in-game: Pause menu -> Mod Config -> **Exit Wound**. Changes a
   With a ballistics mod (**Weapons of Fate** and the like: bullets that really fly, at their own speed) the
   killcam waits for the real bullet, and the bullet flight takes as long as it does (up to 4 seconds,
   with a full shot after it). While the bullet is in the air the game slows further (**Bullet in the air speed**, 1% by
-  default, Timing page) so you can watch it fly, and comes back to the shot speed the moment it hits.
+  default, Slow motion page) so you can watch it fly, and comes back to the shot speed the moment it hits.
 - **VATS Unchained's limb selection** (with a VATS Unchained that has the `VATSUnchained_SetOverlayHidden`
   export): closed by VATS Unchained itself during killcams and brought back after. Stock VATS Unchained:
   its menu is hidden like any other overlay.
 - **The camera you had** is kept and checked: third person orbit and zoom, and your view direction, put back
-  after the killcam if they changed; the debug log says how close the camera came back.
+  when leaving a free-camera killcam.
 - **When**: a chance for any kill, and separate (higher) chances for sneak kills, critical kills,
   **headshot kills** and the **last enemy of a fight** (or **Last enemy only**: a killcam ends every fight). The highest one that fits is used. Cooldown between killcams, closest and
   furthest kill distance.
@@ -95,8 +112,7 @@ Everything is set in-game: Pause menu -> Mod Config -> **Exit Wound**. Changes a
   body part data, so it works for any creature. With VATS Unchained, the part you selected is the one hit.
 - **Hold to slow**: during a killcam, hold Jump (or Aim, Sprint, Sneak, Ready weapon) to slow time
   further; the camera move slows with it and the killcam lasts longer (up to 3x). Keyboard, mouse and
-  controller, following your own bindings. Never stuck: "held" only counts while the game keeps reporting
-  the button, the speed is worked out fresh every frame, and the killcam always hands it back at the end.
+  controller use the bound action. Releasing the button restores the scene rate.
 - **Slow motion** at the speed you pick (8% by default), easing back at the end.
 - **The whole death** (Watch the death play out, on by default): at killcam slow motion a death animation
   would take minutes, so after the shot the game speeds up to 40% (your choice) and the camera stays on the
@@ -129,8 +145,8 @@ The things that tend to go wrong with killcam mods are handled in code:
 - **HUD**: hidden by hiding the menus themselves, each one remembered and shown again. No console
   `ToggleMenus`, so the HUD can't be left hidden. Other mods' overlays (minimap, actor widgets, sneak
   vignette, floating subtitles) are hidden too (optional).
-- **Your controls**: paused, kept (move, look and jump while the killcam plays: your third person camera
-  is driven instead of the free camera), or kept only during realtime VATS like VATS Unchained (default).
+- **Your controls**: paused, kept by default (move, look and jump while the killcam plays: your third person camera
+  is driven instead of the free camera), or kept only during realtime VATS like VATS Unchained.
   Paused controls use the game's own input layer and are given back. Fighting and sneaking stay
   on, so your weapon stays drawn and you stay crouched. The pause menu still works:
   opening it (or the Pip-Boy, or any menu) ends the killcam at once.
@@ -143,7 +159,7 @@ The things that tend to go wrong with killcam mods are handled in code:
 
 ## Install
 
-- Install the release zip with your mod manager (or extract into `Fallout 4\`).
+- Install the release zip with your mod manager (or extract into `Fallout 4\Data\`).
   Requires F4SE and Address Library for F4SE Plugins. MCM for the in-game menu (optional: without it,
   edit `Data\MCM\Config\ExitWound\settings.ini`).
 - Replaces other killcam mods: don't run it together with Ranged Killcam or another killcam mod.
@@ -158,7 +174,7 @@ The things that tend to go wrong with killcam mods are handled in code:
   and puts full speed back itself when it ends. Never stuck in slow motion, also if realtime VATS ended
   during the killcam. With Jet (or another slow motion) on before realtime VATS, that speed is handed back
   as it was. Safety net: once realtime VATS is off, a game still slowed 2 seconds later is put
-  back to full speed (and the log says so). Its target labels count as an overlay (hidden during killcams,
+  back to full speed. Its target labels count as an overlay (hidden during killcams,
   never mistaken for a menu; hidden again if realtime VATS is switched on mid-killcam). Its enemy/body-part highlight (VATS Unchained 1.2.5) is taken out of the shot during killcams and comes back on its own right after; realtime VATS carries on untouched. Its armed critical
   strikes aren't marked critical in the hit, so they're covered by their own chance: **Realtime VATS
   kill**. Its hotkeys and its VATS / Pip-Boy buttons are handled by its own input handler and may still
@@ -185,16 +201,5 @@ Built for runtime 1.11.240 with CommonLibF4.
   killed them). The decision is made the frame after a death.
 - **Camera**: the free camera state's rotation and position (virtuals 0x0C/0x0D), hooked once and only
   used while a killcam plays.
-- **Camera rotation layout**: checked against your own first person camera while you play (the log says
-  `camera rotation layout N`), so the killcam's view direction matches the game's maths.
-- **Every frame**: an F4SE per-frame task (needs F4SE 0.7 or newer).
-
-## Status
-
-Not tested in-game yet (v0.1.0 was the first version, v0.2.0 adds the overview style and showing your
-character, v0.3.0 the wall/ceiling camera, the witness camera and keeping out of walls, v0.4.0 widescreen bars). The camera maths is unit-tested
-(`tests/test_shot.cpp`). If something looks wrong, turn on the remaining warning log and send
-`Documents\My Games\Fallout4\F4SE\ExitWound.log`.
-
-Planned: shot styles from the victim's side and over your shoulder, kill moves for melee, an optional
-bullet you can see, per-weapon settings.
+- **Camera rotation layout** is calibrated against the current first-person view.
+- **Every frame** uses an F4SE permanent task. The plugin does not write event traces.

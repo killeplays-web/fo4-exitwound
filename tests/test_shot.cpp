@@ -5,6 +5,8 @@
 #include "../src/core/Shot.h"
 #include "../src/core/KeepFields.h"
 
+#include "../src/core/FireReplay.h"
+#include <limits>
 #include <string>
 
 #include <cstdio>
@@ -126,6 +128,44 @@ static void TestClearance()
 
 int main()
 {
+	{
+		using namespace kc::replay;
+		const Basis b{{1,0,0},{0,1,0},{0,0,1}};
+		const auto tilted = apply(b,AxisAngle({0,0,1},1.4f));
+		const auto recoil = apply(tilted,AxisAngle({1,0,0},.09f));
+		Quat q;
+		Check(delta(tilted,recoil,q) && std::fabs(q.x-std::sin(.045f))<1e-5f,
+			"replay extracts local rotation independently of stance");
+		Check(!delta(b,apply(b,AxisAngle({0,1,0},.45f)),q), "replay rejects large pose changes");
+		Bones frame;
+		frame.fill(tilted);
+		Clip clip;
+		clip.append(.01f,frame);
+		clip.append(.03f,frame);
+		clip.append(.06f,frame);
+		Check(!clip.ready(),"replay rejects a motionless clip");
+		frame[1]=recoil;
+		clip.append(.10f,frame);
+		clip.append(.15f,frame);
+		Check(clip.ready(),"replay accepts a recent captured arm motion");
+		Check(clip.sample(0)[1].w==1 && clip.sample(1)[1].w==1,"replay has exact neutral endpoints");
+		const auto mid=clip.sample(.50f);
+		Check(mid[1].x>0 && mid[1].x<.0451f && mid[0].w>.99999f,"replay interpolates only moving joints");
+		Check(apply(tilted,mid[1]).valid(),"replayed pose stays orthonormal");
+		frame[2].x.x=std::numeric_limits<float>::quiet_NaN();
+		clip.append(.19f,frame);
+		Check(!clip.ready(),"replay rejects corrupt bone data");
+		clip.clear();
+		Check(!clip.ready() && !clip.rejected && clip.count==0,"replay clears between scenes");
+		Check(recent(1500,1400,1200) && !recent(1500,1400,1450) &&
+		      !recent(1500,200,100) && !recent(1500,0,0),"replay rejects stale hits and later trigger presses");
+		Check(kick(0)==0 && kick(1)==0 && kick(.2f)>.07f && kick(.5f)<kick(.2f),"recoil is bounded and recovers");
+		for (float side : {-1.f,1.f}) {
+			auto view=camera({0,0,100},{0,1,0},side,.5f);
+			Check(Finite(view.pos) && view.pos.x*side>75 && Dot(AnglesToDir(view.ang),Norm(V3{0,23,87}-view.pos))>.999f,
+				"replay camera frames the upper body from either side");
+		}
+	}
 	{
 		// damped follow: a 40 degree target switch is mostly done in the follow time and fully done soon after,
 		// never overshooting

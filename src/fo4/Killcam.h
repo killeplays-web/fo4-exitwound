@@ -143,6 +143,7 @@ namespace
 		struct Run
 		{
 			kc::ShotPlan                plan;
+			FireReplay::Playback        replay;
 			RE::NiPointer<RE::TESObjectREFR> victim;
 			Clock::time_point           start;
 			Clock::time_point           lastUpdate;
@@ -196,6 +197,7 @@ namespace
 
 		std::mutex  g_poseLock;
 		kc::ShotPlan g_posePlan;
+		std::optional<kc::Pose> g_insert;  // published on the main thread under g_poseLock
 		kc::V3      g_poseAim;
 		Clock::time_point g_poseStart;
 		float       g_poseScale{ 1.0f };
@@ -236,6 +238,7 @@ namespace
 		kc::Pose CurrentPose()
 		{
 			std::scoped_lock lock(g_poseLock);
+			if (g_insert) return *g_insert;
 			// shot time, carried on smoothly between updates
 			const float shot = g_poseShot + g_poseRate * std::min(0.1f, Elapsed(g_poseShotAt));
 			kc::Pose     p = kc::Evaluate(g_posePlan, g_poseAim, shot);
@@ -708,7 +711,10 @@ namespace
 			{
 				std::scoped_lock lock(g_poseLock);
 				g_returning = false;
+				g_insert.reset();
 			}
+			g_run.replay.stop(a_loading);
+			FireReplay::clear();
 			g_awaitVictim = 0;
 			// game speed: back to what it was, unless another mod has changed it meanwhile (then it's theirs)
 			if (g_run.ownTime) {
@@ -1117,7 +1123,7 @@ namespace
 		}
 
 		// a_kind: 0 gun, 1 melee, 2 explosive
-		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, const char* a_reason)
+		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, const char* a_reason, std::uint32_t gun = 0, long long hit = 0)
 		{
 			auto cam = RE::PlayerCamera::GetSingleton();
 			auto player = RE::PlayerCharacter::GetSingleton();
@@ -1236,8 +1242,14 @@ namespace
 			if (!std::isfinite(g_run.savedTime) || g_run.savedTime <= 0.0f || g_run.savedTime > 4.0f) {
 				g_run.savedTime = 1.0f;
 			}
+			std::optional<kc::Pose> intro;
+			if (!g_planKillingShot && !g_run.quick && a_kind == 0 && playerWeaponDrawn &&
+			    (switchedToThird || startId == RE::CameraStates::k3rdPerson)) {
+				intro = g_run.replay.start(player, gun, hit);
+			}
 			{
 				std::scoped_lock lock(g_poseLock);
+				g_insert = intro;
 				g_posePlan = p;
 				g_poseAim = p.aim;
 				g_poseStart = g_run.start;
@@ -1480,6 +1492,7 @@ namespace
 			}
 			if (!g_active.load()) {
 				TickWatch();
+				FireReplay::record();
 				// while nothing plays: keep the rotation layout checked, every few seconds, for free
 				if (const long long now = NowMs(); now - g_lastCalibrateMs > (g_convKnown ? 20000 : 1500)) {
 					g_lastCalibrateMs = now;
@@ -1521,7 +1534,9 @@ namespace
 			// killcam lasts longer; eased so it never jerks
 			const float wantRate = SlowHold::Held() ? g_cfg.holdSlowPercent / 100.0f : 1.0f;
 			g_run.rate += (wantRate - g_run.rate) * (1.0f - std::exp(-8.0f * dt));
-			g_run.shotTime += dt * g_run.rate;
+			// Playback gets its own short shot-clock interval, so the cut cannot skip bullet travel.
+			const bool inserting = g_run.replay.active;
+			if (!inserting) g_run.shotTime += dt * g_run.rate;
 			g_run.gameT += dt * std::clamp(GameSpeed(), 0.0f, 4.0f);
 			const float t = g_run.shotTime;
 			auto        ui = RE::UI::GetSingleton();
@@ -1535,6 +1550,19 @@ namespace
 			if (!InDrivenCamera()) {
 				g_run.enteredFree = false;  // something else took the camera: leave it with them
 				return End("the camera was changed by something else");
+			}
+			if (inserting) {
+				const auto frame = g_run.replay.tick(player, dt * g_run.rate);
+				if (!frame) {
+					g_run.replay.stop();
+					g_run.haveFloor = false;
+				}
+				std::scoped_lock lock(g_poseLock);
+				g_insert = frame;
+				if (!frame) {
+					g_poseFloorOn = false;
+					g_poseStart = nowT;
+				}
 			}
 			// after the shot: the death playing out (optional), then the glide back to your view (optional)
 			if (g_run.phase == 0 && t >= g_run.plan.duration && !BulletInFlight()) {
@@ -1570,7 +1598,7 @@ namespace
 			if (real > 12.0f + extra) {
 				return End("longest possible killcam");
 			}
-			if (g_run.phase == 0 && real > std::min(g_run.plan.duration * g_cfg.holdMaxStretch, 15.0f)) {
+			if (g_run.phase == 0 && real > std::min((g_run.plan.duration + g_run.replay.elapsed) * g_cfg.holdMaxStretch, 15.0f)) {
 				return End("longest killcam reached (hold to slow)");
 			}
 			// started on the shot: wait for the victim to die; if they don't soon after the bullet should have
@@ -1639,13 +1667,13 @@ namespace
 
 			// the floor under the camera: it never goes below it. Worked out before the wall check, which then
 			// looks along the camera's real (lifted) path, and so can't be fooled by the floor.
-			TickFloor(dt);
+			if (!g_run.replay.active) TickFloor(dt);
 
 			// walls and ceilings during moving shots: slide in front of them instead of going through
 			// (not during the bullet flight: the bullet got through; not for a mounted camera: it's on the wall)
 			const kc::ShotPlan& plan = g_run.plan;
 			
-			if (g_cfg.avoidWalls && plan.style != kc::Style::kMounted && plan.style != kc::Style::kWitness && plan.style != kc::Style::kShoulder && plan.style != kc::Style::kFollow && !kc::InFlight(plan, t)) {
+			if (!g_run.replay.active && g_cfg.avoidWalls && plan.style != kc::Style::kMounted && plan.style != kc::Style::kWitness && plan.style != kc::Style::kShoulder && plan.style != kc::Style::kFollow && !kc::InFlight(plan, t)) {
 				kc::Pose       raw = kc::Evaluate(plan, g_run.aimSmooth, t);
 				const kc::V3   target = kc::LookTarget(plan, g_run.aimSmooth);
 				if (g_run.haveFloor) {

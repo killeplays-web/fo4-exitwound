@@ -106,6 +106,20 @@
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
+        },
+        {
+          "id": "iFireReplay:Camera",
+          "type": "dropdown",
+          "text": "Firing replay",
+          "help": "For confirmed gun kills with Show your character enabled. Auto shows a short side view with live firing, captured upper-body motion or a gentle recoil fallback. Recorded only skips the fallback. A new shot or reload takes priority. Live projectile cameras and quick VATS keep their original timing.",
+          "valueOptions": {
+            "options": [
+              "Off",
+              "Recorded only",
+              "Auto"
+            ],
+            "sourceType": "ModSettingInt"
+          }
         }
       ]
     },
@@ -788,7 +802,7 @@
           "id": "fDeathMax:Camera",
           "text": "Death: at most (game s)",
           "type": "slider",
-          "help": "Game seconds after the death it's watched at most. It ends sooner once the body comes to rest (and never lasts more than 6 real seconds).",
+          "help": "Target limit in game seconds. The scene can end sooner when the body settles. Recent hits can extend it up to the 12-second real-time aftermath cap.",
           "valueOptions": {
             "min": 0.5,
             "max": 8,

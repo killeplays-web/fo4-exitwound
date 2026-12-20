@@ -58,8 +58,33 @@ jobs:
           XSE_FO4_MODS_PATH: ${{ github.workspace }}\dist
         run: |
           xmake f -m releasedbg -y
-          xmake build -y
-          xmake install -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake build -y ExitWound
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake install -y ExitWound
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Stage Exit Wound
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package/F4SE/Plugins,package/MCM/Config/ExitWound,package/Interface | Out-Null
+          Copy-Item build/windows/x64/releasedbg/ExitWound.dll package/F4SE/Plugins/
+          Copy-Item res/mcm/config.json,res/mcm/settings.ini package/MCM/Config/ExitWound/
+          Copy-Item res/interface/ExitWoundBars.swf package/Interface/
+
+      - name: Camera math tests
+        shell: pwsh
+        run: |
+          xmake build -y exitwound_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake run exitwound_tests
+
+      - name: Upload mod folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExitWound
+          path: package/
+          if-no-files-found: error
 
       - name: Build WeaponFOV (Pip-Boy safe)
         shell: pwsh
@@ -87,27 +112,11 @@ jobs:
           name: CombatAimFix
           path: aimfix/**
 
-      - name: Camera math tests
-        shell: pwsh
-        run: |
-          xmake build -y exitwound_tests
-          xmake run exitwound_tests
-
-      - name: Upload mod folder
-        uses: actions/upload-artifact@v4
-        with:
-          name: ExitWound
-          path: |
-            dist/**
-            build/windows/x64/releasedbg/*.dll
-
       - name: Make release zip
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse dist | Select-Object FullName
-          $root = Get-ChildItem dist -Directory | Select-Object -First 1
-          Compress-Archive -Path (Join-Path $root.FullName '*') -DestinationPath "ExitWound-${{ github.ref_name }}.zip"
+          Compress-Archive -Path package/* -DestinationPath "ExitWound-${{ github.ref_name }}.zip"
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
@@ -120,5 +129,5 @@ jobs:
           body: |
             Exit Wound - cinematic killcams for Fallout 4. Test build for Fallout 4 1.11.240 (F4SE 0.7.9).
 
-            Install with your mod manager, or extract into the Fallout 4 folder.
+            Install with your mod manager, or extract into the Fallout 4 Data folder.
             Requires F4SE and Address Library for F4SE Plugins. MCM is optional (for the in-game menu).

@@ -52,6 +52,7 @@ namespace
 		int   realtimeKillcam{ 0 };       // during realtime VATS: 0 full killcam, 1 quick, 2 last enemy only
 		float quickDuration{ 1.2f };
 		float overviewDrift{ 3.0f };      // overview: degrees per second the camera drifts
+		int   fireReplay{ 2 };  // 0 off, 1 recorded or native only, 2 allow procedural recoil
 		bool  showPlayer{ true };         // first person: show your character during the killcam (switch to third person and back)
 		float duration{ 2.6f };           // real seconds
 		float slowMotion{ 8.0f };         // game speed during the killcam, percent
@@ -198,6 +199,7 @@ namespace
 				F("fQuickDuration", g_cfg.quickDuration);
 				F("fOverviewDrift", g_cfg.overviewDrift);
 				B("bShowPlayer", g_cfg.showPlayer);
+				if (key == "iFireReplay") g_cfg.fireReplay = std::clamp(std::stoi(val), 0, 2);
 				F("fTilt", g_cfg.tilt);
 				F("fBulletSpin", g_cfg.bulletSpin);
 				B("bHideHUD", g_cfg.hideHUD);

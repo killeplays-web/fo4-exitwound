@@ -20,6 +20,7 @@ namespace
 		struct LastHit
 		{
 			std::uint32_t target{ 0 };
+			std::uint32_t gun{ 0 };
 			long long     ms{ 0 };
 			int           kind{ kGun };
 			bool          sneak{ false };
@@ -105,6 +106,7 @@ namespace
 					}
 					h.kind = KindOf(weap, a_event.projectileFormID != 0);
 				}
+				if (weap && h.kind == kGun && weap->IsGunWeapon()) h.gun = weap->GetFormID();
 				if (h.target == Killcam::g_awaitVictim.load()) {
 					Killcam::g_awaitHitMs = h.ms;  // a killcam started on the shot: the shot arrived
 				}
@@ -239,7 +241,7 @@ namespace
 			}
 			static std::string reason;
 			reason = std::format("{} with {} at {:.0f} units", why, KindName(h.kind), dist);
-			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr, reason.c_str());
+			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr, reason.c_str(), h.gun, h.ms);
 		}
 
 		// ---- start on the killing shot (iStartOn 1), every frame (main thread)

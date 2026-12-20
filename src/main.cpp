@@ -15,6 +15,7 @@
 #include "fo4/Scene.h"
 #include "fo4/Bars.h"
 #include "fo4/SlowHold.h"
+#include "fo4/FireReplay.h"
 #include "fo4/Killcam.h"
 #include "fo4/Events.h"
 
@@ -28,7 +29,7 @@ namespace
 		{
 			if (!a_event.opening && (a_event.menuName == "PauseMenu"sv || a_event.menuName == "MainMenu"sv)) {
 				if (auto task = F4SE::GetTaskInterface()) {
-					task->AddTask([]() { LoadConfig(); });
+					task->AddTask([]() { FireReplay::clear(); SlowHold::Reset(); LoadConfig(); });
 				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
@@ -69,6 +70,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
 			Killcam::End("loading a save", true);
+			FireReplay::clear();
 			Bars::Reset();
 			SlowHold::Reset();
 			Killcam::DisarmWatch();
@@ -78,6 +80,8 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
+			FireReplay::clear();
+			SlowHold::Reset();
 			if (auto task = F4SE::GetTaskInterface()) {
 				task->AddTask([]() {
 					Killcam::InstallCameraHooks();
