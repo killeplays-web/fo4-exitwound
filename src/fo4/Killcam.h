@@ -21,8 +21,6 @@ namespace
 		//    really have; see KeepThirdPerson). Switching to it for the player's body and away again, or the
 		//    free camera, may reset them.
 		//  - first person: the view direction is the player's own angle, kept and put back if it moved.
-		//  - both: the camera's rotation and position before and after are logged, so a restore that
-		//    didn't work shows up in the log (debug log on, or always if it's clearly off).
 		// Set to 0 if the game headers don't have RE::ThirdPersonState (the rest still works).
 #ifndef EXITWOUND_KEEP_THIRD_STATE
 #	define EXITWOUND_KEEP_THIRD_STATE 1
@@ -43,7 +41,7 @@ namespace
 
 #if EXITWOUND_KEEP_THIRD_STATE
 		// Members that may exist on the third person state. Names that the headers don't have are skipped
-		// at compile time; the log says which ones were kept.
+		// at compile time.
 		template <class S>
 		void KeepThirdPerson(S& s, kc::KeptFields& a_out)
 		{
@@ -1060,6 +1058,8 @@ namespace
 			if (!cam || !player || !a_victim || g_active.load() || !g_freeState || !cam->currentState) {
 				return false;
 			}
+			const auto victimHandle = VU::RD130::base ? a_victim->GetHandle().get_handle() : 0u;
+			if (kc::vats::retargeted(victimHandle, VU::Target())) return false;
 			Calibrate();
 			KeepCapture();  // the camera you have now, before anything below changes it
 			const bool playerWeaponDrawn = player->GetWeaponMagicDrawn();
@@ -1083,8 +1083,6 @@ namespace
 			// Chain the third-person camera getters even with TTP. Never switch an
 			// interactive scene to free camera just because another camera mod loaded.
 			const bool keep = kc::vats::interactive(g_cfg.killcamControls, VU::RealtimeActive());
-			const auto victimHandle = VU::RD130::base ? RE::ObjectRefHandle(a_victim).get_handle() : 0u;
-			if (kc::vats::retargeted(victimHandle, VU::Target())) return false;
 			bool       switchedToThird = false;
 			const auto startId = cam->currentState->id.get();
 			if ((g_cfg.showPlayer || keep) && (startId == RE::CameraStates::kFirstPerson || startId == RE::CameraStates::kIronSights)) {
