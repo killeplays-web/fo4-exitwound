@@ -37,6 +37,16 @@ namespace
 		long long     g_shotSeen{ 0 };
 		std::unordered_map<std::uint32_t, long long> g_deaths;  // victim -> when their death was first seen
 
+		void Reset()
+		{
+			std::scoped_lock lock(g_lock);
+			g_hits.clear();
+			g_damage.clear();
+			g_deaths.clear();
+			g_last = {};
+			g_shotSeen = 0;
+		}
+
 		int KindOf(const RE::TESObjectWEAP* a_weap, bool a_projectile)
 		{
 			if (!a_weap) {
@@ -51,7 +61,6 @@ namespace
 			return kGun;
 		}
 
-		const char* KindName(int a_kind) { return a_kind == kMelee ? "a melee weapon" : a_kind == kExplosive ? "an explosive" : "a gun"; }
 
 		class HitSink : public RE::BSTEventSink<RE::TESHitEvent>
 		{
@@ -122,53 +131,51 @@ namespace
 			}
 		} g_hitSink;
 
-		// Can a killcam start now at all? The same rules for kills and for killing shots. nullptr: yes,
-		// else why not (for the log).
-		const char* NotNow()
+		bool NotNow()
 		{
 			auto player = RE::PlayerCharacter::GetSingleton();
 			if (!player || !g_cfg.enabled) {
-				return "turned off";
+				return true;
 			}
 			if (Killcam::g_active.load()) {
-				return "a killcam is playing";
+				return true;
 			}
 			if (NowMs() < Killcam::g_cooldownUntil.load()) {
-				return "cooldown";
+				return true;
 			}
 			if (MenuOpen()) {
-				return "a menu is open";
+				return true;
 			}
 			// Fallout's own VATS playback has its own killcam. (VATS Unchained's realtime VATS isn't that: it's
 			// told apart by asking VATS Unchained.)
 			const bool realtime = VU::RealtimeActive();
 			if (auto vats = RE::VATS::GetSingleton(); vats && vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback) && !realtime) {
-				return "VATS (it has its own killcam)";
+				return true;
 			}
 			if (realtime && !g_cfg.inRealtimeVATS) {
-				return "realtime VATS (turned off in the settings)";
+				return true;
 			}
 			if (player->IsDead(false)) {
-				return "you're dead";
+				return true;
 			}
 			auto cam = RE::PlayerCamera::GetSingleton();
 			if (!cam || !cam->currentState) {
-				return "no camera";
+				return true;
 			}
 			const auto camId = cam->currentState->id.get();
 			const bool firstPerson = camId == RE::CameraStates::kFirstPerson || camId == RE::CameraStates::kIronSights;
 			const bool thirdPerson = camId == RE::CameraStates::k3rdPerson;
 			if (!firstPerson && !(thirdPerson && g_cfg.thirdPerson)) {
-				return "camera mode (VATS, furniture, dialogue, photo mode, tfc...)";
+				return true;
 			}
 			if (!g_cfg.inPowerArmor && RE::PowerArmor::PlayerInPowerArmor()) {
-				return "Power Armor";
+				return true;
 			}
 			// another mod's slow motion (Jet, bullet time); realtime VATS's own has its own switch above
-			if (!realtime && Killcam::GameSpeed() < 0.98f && !g_cfg.inSlowMotion) {
-				return "another slow motion is on";
+			if (!g_cfg.inSlowMotion && Killcam::GameSpeed() < 0.98f && !VU::OwnsSlowdown(Killcam::GameSpeed())) {
+				return true;
 			}
-			return nullptr;
+			return false;
 		}
 
 		// the next frame after a death: is this a killcam?
@@ -178,12 +185,7 @@ namespace
 			if (!a_victim || !player || Killcam::g_active.load()) {
 				return;
 			}
-			auto skip = [&](const char* a_why) {
-				
-			};
-			if (const char* why = NotNow()) {
-				return skip(why);
-			}
+			if (NotNow()) return;
 
 			// Your own hit on this victim, recently? Other mods can credit you with kills you didn't make
 			// (companion XP sharing), and something you froze or stunned can die much later from damage over
@@ -198,50 +200,42 @@ namespace
 				}
 			}
 			if (!mine && g_cfg.requireYourHit) {
-				return skip("no recent hit of yours on it (a companion's kill credited to you, damage over time...)");
+				return;
 			}
 			if ((h.kind == kGun && !g_cfg.guns) || (h.kind == kMelee && !g_cfg.melee) || (h.kind == kExplosive && !g_cfg.explosives)) {
-				return skip("weapon type turned off");
+				return;
 			}
 			const float dist = a_victim->GetDistanceFromReference(player, false, true);
 			if (dist < g_cfg.minDistance || dist > g_cfg.maxDistance) {
-				return skip("distance");
+				return;
 			}
 
 			if (VU::RealtimeActive() && g_cfg.realtimeKillcam == 2 && Scene::EnemiesLeft(a_victim.get())) {
-				return skip("realtime VATS: only the last enemy gets a killcam");
+				return;
 			}
 			if (g_cfg.lastEnemyOnly && Scene::EnemiesLeft(a_victim.get())) {
-				return skip("not the last enemy (Last enemy only)");
+				return;
 			}
 			float       chance = g_cfg.chance;
-			const char* why = "kill";
 			if (h.sneak && g_cfg.chanceSneak > chance) {
 				chance = g_cfg.chanceSneak;
-				why = "sneak kill";
 			}
 			if (h.critical && g_cfg.chanceCritical > chance) {
 				chance = g_cfg.chanceCritical;
-				why = "critical kill";
 			}
 			if (VU::RealtimeActive() && g_cfg.chanceRealtimeVATS > chance) {
 				chance = g_cfg.chanceRealtimeVATS;
-				why = "realtime VATS kill";
 			}
 			if (Scene::IsHeadLimb(h.limb) && g_cfg.chanceHeadshot > chance) {
 				chance = g_cfg.chanceHeadshot;
-				why = "headshot kill";
 			}
 			if (g_cfg.chanceLastEnemy > chance && !Scene::EnemiesLeft(a_victim.get())) {
 				chance = g_cfg.chanceLastEnemy;
-				why = "last enemy";
 			}
 			if (RandomPercent() >= chance) {
-				return skip("chance");
+				return;
 			}
-			static std::string reason;
-			reason = std::format("{} with {} at {:.0f} units", why, KindName(h.kind), dist);
-			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr, reason.c_str(), h.gun, h.ms);
+			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr, h.gun, h.ms);
 		}
 
 		// ---- start on the killing shot (iStartOn 1), every frame (main thread)
@@ -259,7 +253,9 @@ namespace
 				return;
 			}
 			g_shotSeen = shot;
-			if (NowMs() - shot > 200 || !g_cfg.guns || NotNow()) {
+			// Burst fire and Gun Fu can aim somewhere other than the crosshair.
+			// In realtime VATS, let the actual death event choose the victim.
+			if (NowMs() - shot > 200 || !g_cfg.guns || VU::RealtimeActive() || NotNow()) {
 				return;
 			}
 			auto player = RE::PlayerCharacter::GetSingleton();
@@ -350,25 +346,18 @@ namespace
 			}
 			// the same chances as for kills
 			float       chance = g_cfg.chance;
-			const char* why = "killing shot";
-			if (VU::RealtimeActive() && g_cfg.chanceRealtimeVATS > chance) {
-				chance = g_cfg.chanceRealtimeVATS;
-			}
 			const bool last = !Scene::EnemiesLeft(best);
 			if (last && g_cfg.chanceLastEnemy > chance) {
 				chance = g_cfg.chanceLastEnemy;
-				why = "killing shot, last enemy";
 			}
-			if ((g_cfg.lastEnemyOnly || (VU::RealtimeActive() && g_cfg.realtimeKillcam == 2)) && !last) {
+			if (g_cfg.lastEnemyOnly && !last) {
 				return;
 			}
 			if (RandomPercent() >= chance) {
 				return;
 			}
-			static std::string reason;
-			reason = std::format("{} ({:.0f} health, about {:.0f} damage) at {:.0f} units", why, health, damage, bestAlong);
 			Killcam::g_planKillingShot = true;
-			const bool started = Killcam::Start(best, kGun, -1, &dir, reason.c_str());
+			const bool started = Killcam::Start(best, kGun, -1, &dir);
 			Killcam::g_planKillingShot = false;
 			if (started) {
 				Killcam::g_run.awaitDeath = true;
@@ -443,7 +432,6 @@ namespace
 			done = true;
 			hits->RegisterSink(&g_hitSink);
 			deaths->RegisterSink(&g_deathSink);
-			(void)0;
 		}
 	}
 }

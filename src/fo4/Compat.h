@@ -1,118 +1,113 @@
 #pragma once
-// EXIT WOUND - Other mods it knows about.
-// Part of the plugin's single build unit: included in order by main.cpp.
-//
-// VATS Unchained (realtime VATS) exports VATSUnchained_IsRealtimeActive(). Exit Wound asks it so the two
-// can share the game speed. Both mods follow the same rule: whoever slowed time puts it back, and if
-// someone else changes it in between, it isn't theirs any more. A killcam during realtime VATS changes
-// the speed, so VATS Unchained lets go of it. VATS Unchained sets its speed every frame and only takes
-// it up when nobody else is slowing time, so Exit Wound hands back 100% after a killcam during realtime
-// VATS: realtime VATS takes its slow motion back the next frame, owns it again, and puts full speed back
-// itself when it ends (see Killcam::End).
+
+#include "../core/VatsCompat.h"
+#include <iterator>
 
 namespace
 {
 	namespace VU
 	{
 		using IsActive_t = bool (*)();
-		using SetOverlayHidden_t = int (*)(bool);  // patched VATS Unchained RD only (see VATSUnchainedRD.patched.dll)
-		IsActive_t         g_isActive{ nullptr };
-		SetOverlayHidden_t g_setOverlayHidden{ nullptr };
-		bool               g_looked{ false };
+		using SetOverlayHidden_t = int (*)(bool);
+		IsActive_t g_isActive{};
+		SetOverlayHidden_t g_setOverlayHidden{};
+		float g_configured = 0.30f;
+
+		// Optional adapter for the stock RD 1.3.0 binary. Never infer a layout from
+		// the filename or the version alone. All access is on the game thread.
+		namespace RD130
+		{
+			std::uintptr_t base{};
+			bool masked{};
+
+			template <class T>
+			T Read(std::uintptr_t address)
+			{
+				T value{};
+				std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(value));
+				return value;
+			}
+
+			void Identify(std::uintptr_t module)
+			{
+				if (reinterpret_cast<std::uintptr_t>(g_isActive) != module + 0x1C440 ||
+				    Read<std::uint32_t>(module + 0x3C) != 0x118 ||
+				    Read<std::uint32_t>(module + 0x120) != 0x6B242FF2 ||
+				    Read<std::uint32_t>(module + 0x168) != 0x154000 ||
+				    Read<std::uint32_t>(module + 0x13D324) != 0x01030000) return;
+
+				// This build has no base relocations in .text.
+				std::uint64_t hash = 14695981039346656037ULL;
+				const auto code = reinterpret_cast<const std::uint8_t*>(module + 0x1000);
+				for (std::size_t i = 0; i < 0xBAB47; ++i) hash = (hash ^ code[i]) * 1099511628211ULL;
+				if (hash == 0xE65AD6D0A04E367DULL) base = module;
+			}
+
+			// Select the built-in ClearHighlight path for the duration of the scene.
+			// Only the displacement changes. Leave targeting and limb selection running.
+			void Mask(bool hide)
+			{
+				if (!base || hide == masked) return;
+				const auto site = base + 0x2E9FB;
+				const std::uint8_t expected[]{ 0x48, 0x85, 0xFF, 0x75, static_cast<std::uint8_t>(masked ? 0 : 10),
+					0xE8, 0x0B, 0x64, 0xFF, 0xFF, 0xE9, 0xB5, 0, 0, 0 };
+				if (std::memcmp(reinterpret_cast<const void*>(site), expected, sizeof(expected)) != 0) return;
+				const auto delta = static_cast<std::uint8_t>(hide ? 0 : 10);
+				REL::WriteSafeData(site + 4, delta);
+				static_cast<void>(REX::W32::FlushInstructionCache(REX::W32::GetCurrentProcess(), reinterpret_cast<const void*>(site), sizeof(expected)));
+				if (Read<std::uint8_t>(site + 4) == delta) masked = hide;
+			}
+		}
+
+		void Reload()
+		{
+			g_configured = 0.30f;
+			if (!g_isActive || RD130::base) return;
+			for (auto path : kc::vats::settings) {
+				std::ifstream file(path, std::ios::binary);
+				if (file) g_configured = kc::vats::readSpeed(std::string(std::istreambuf_iterator<char>(file), {}), g_configured);
+			}
+		}
 
 		void Find()
 		{
-			if (g_looked) {
-				return;
-			}
-			g_looked = true;
-			if (auto mod = REX::W32::GetModuleHandleW(L"VATSUnchainedRD.dll")) {
+			if (g_isActive) return;
+			for (auto name : { L"VATSUnchainedRD.dll", L"VATSUnchained.dll" }) {
+				const auto mod = REX::W32::GetModuleHandleW(name);
+				if (!mod) continue;
 				g_isActive = reinterpret_cast<IsActive_t>(REX::W32::GetProcAddress(mod, "VATSUnchained_IsRealtimeActive"));
+				if (!g_isActive) continue;
 				g_setOverlayHidden = reinterpret_cast<SetOverlayHidden_t>(REX::W32::GetProcAddress(mod, "VATSUnchained_SetOverlayHidden"));
-			}
-			if (!g_isActive) {
-				if (auto mod = REX::W32::GetModuleHandleW(L"VATSUnchained.dll")) {
-					g_isActive = reinterpret_cast<IsActive_t>(REX::W32::GetProcAddress(mod, "VATSUnchained_IsRealtimeActive"));
-					g_setOverlayHidden = reinterpret_cast<SetOverlayHidden_t>(REX::W32::GetProcAddress(mod, "VATSUnchained_SetOverlayHidden"));
-				}
-			}
-			(void)0;
-			if (g_isActive) {
-				(void)0;
+				RD130::Identify(reinterpret_cast<std::uintptr_t>(mod));
+				Reload();
+				break;
 			}
 		}
 
-		bool Installed() { return g_isActive != nullptr; }
-
-		// The patched VATS Unchained RD can close its target / limb selection menu and keep it closed (a request to
-		// open it is held back) until it is told otherwise. Calling this with true again is a heartbeat: the
-		// suppression is dropped by itself if nothing renews it for a few seconds.
-		bool OverlayControl() { return g_setOverlayHidden != nullptr; }
-		void SetOverlayHidden(bool a_hidden)
-		{
-			if (g_setOverlayHidden) {
-				static_cast<void>(g_setOverlayHidden(a_hidden));
-			}
-		}
 		bool RealtimeActive() { return g_isActive && g_isActive(); }
 
-		// VATS Unchained's realtime game speed (its "Game speed (%)", [Realtime] fTimePercent), read from its
-		// MCM files: defaults first, then user overrides. Some installs name the MCM folder/file after the
-		// RD plugin, so check both names. Accept both percent values (66) and normalized multipliers (0.66).
-		// This lets the killcam distinguish VATS's own slowdown from Jet or another time-scale owner.
-		float RealtimeSpeed()
+		bool OwnsSlowdown(float speed)
 		{
-			float speed = 0.30f;  // documented/default fallback
-			
-			for (const char* path : {
-					 "Data/MCM/Config/VATSUnchained/settings.ini",
-					 "Data/MCM/Config/VATSUnchainedRD/settings.ini",
-					 "Data/MCM/Settings/VATSUnchained.ini",
-					 "Data/MCM/Settings/VATSUnchainedRD.ini" }) {
-				std::ifstream f(path);
-				std::string   line;
-				bool          realtime = false;
-				while (f && std::getline(f, line)) {
-					line = Trim(line);
-					if (!line.empty() && line[0] == '[') {
-						std::string section = line;
-						std::transform(section.begin(), section.end(), section.begin(),
-							[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-						realtime = section == "[realtime]" || section == "[realtime vats]";
-						continue;
-					}
-					if (!realtime) {
-						continue;
-					}
-					const auto eq = line.find('=');
-					if (eq == std::string::npos) {
-						continue;
-					}
-					std::string key = Trim(line.substr(0, eq));
-					std::transform(key.begin(), key.end(), key.begin(),
-						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-					if (key != "ftimepercent") {
-						continue;
-					}
-					try {
-						const float raw = std::stof(Trim(line.substr(eq + 1)));
-						// MCM versions normally store a percentage (66); tolerate a normalized scale (0.66).
-						speed = std::clamp(raw > 0.0f && raw < 1.0f ? raw : raw / 100.0f, 0.01f, 1.0f);
-						
-					} catch (...) {
-						REX::WARN("VATS Unchained: couldn't parse fTimePercent in {}", path);
-					}
-				}
+			using namespace RD130;
+			return kc::vats::ownsSlowdown(RealtimeActive(), base != 0, base && Read<std::uint8_t>(base + 0x1463E8) == 1,
+				base ? Read<float>(base + 0x13D9FC) : 0.0f, g_configured, speed);
+		}
+
+		std::uint32_t Target()
+		{
+			return RD130::base && RealtimeActive() ? RD130::Read<std::uint32_t>(RD130::base + 0x1471D4) : 0;
+		}
+
+		void SetOverlayHidden(bool hidden)
+		{
+			if (g_setOverlayHidden) {
+				static_cast<void>(g_setOverlayHidden(hidden));
+			} else {
+				RD130::Mask(hidden);
 			}
-			return speed;
 		}
 	}
 
-	// True Third Person: an independent third person camera. It replaces how the game's third person camera
-	// is worked out (its own orbit, pivot and update hooks on ThirdPersonState), so a killcam can't drive
-	// that camera: with it installed, killcams always use the free camera (your controls pause for the
-	// killcam). Its camera also doesn't turn with your character, so VATS Unchained's view lock (which turns
-	// your character) only moves the view while TTP hands the camera to the game (its OnlyWhenRelaxed=1).
 	namespace TTP
 	{
 		bool g_present{ false };
@@ -148,15 +143,9 @@ namespace
 				return;
 			}
 			g_onlyWhenRelaxed = ReadOnlyWhenRelaxed();
-			(void)0;
-			if (g_cfg.vatsThirdPerson != 0 && g_onlyWhenRelaxed == 0) {
-				REX::WARN("True Third Person: OnlyWhenRelaxed=0, so in third person during realtime VATS its camera doesn't turn "
-						  "with VATS Unchained's view lock. Set OnlyWhenRelaxed=1 in TrueThirdPerson.ini (the game's camera while "
-						  "your gun is ready) or turn off Exit Wound's \"Third person during VATS\"");
-			}
 		}
 
-		bool Present() { return g_present; }
+		bool GameCamera() { return !g_present || g_onlyWhenRelaxed == 1; }
 	}
 
 	// on-screen overlays of other mods (and our own) that are menus but not real menus: they never mean

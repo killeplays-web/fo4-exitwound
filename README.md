@@ -1,4 +1,4 @@
-# Exit Wound 0.8.0
+# Exit Wound 0.8.1
 
 ## Firing replay
 
@@ -12,7 +12,7 @@ In **Gameplay**, choose **When someone dies** and enable **Show your character**
 
 Exit Wound samples nine upper-body rotations for up to 225 ms after a third-person trigger press. It blends motion relative to the first sample into the current pose. First-person arms cannot supply a matching third-person clip. The feature does not recreate muzzle flashes, sound, shell ejection or the original weapon animation track.
 
-A new press, a reload, a weapon switch or a blocked camera can end the close-up early. It requires a recent player gun hit with a matching equipped weapon and a compatible skeleton. Power armor, predicted shots in flight and quick realtime VATS bypass it. True Third Person still forces the free camera. Follow-up fire may be unavailable in that mode.
+A new press, a reload, a weapon switch or a blocked camera can end the close-up early. It requires a recent player gun hit with a matching equipped weapon and a compatible skeleton. Power armor, predicted shots in flight and realtime VATS bypass it. Use **Keep moving** for follow-up shots.
 
 ## Compatibility checks
 
@@ -72,9 +72,7 @@ Everything is set in-game: Pause menu -> Mod Config -> **Exit Wound**. Changes a
   killcam waits for the real bullet, and the bullet flight takes as long as it does (up to 4 seconds,
   with a full shot after it). While the bullet is in the air the game slows further (**Bullet in the air speed**, 1% by
   default, Slow motion page) so you can watch it fly, and comes back to the shot speed the moment it hits.
-- **VATS Unchained's limb selection** (with a VATS Unchained that has the `VATSUnchained_SetOverlayHidden`
-  export): closed by VATS Unchained itself during killcams and brought back after. Stock VATS Unchained:
-  its menu is hidden like any other overlay.
+- **Hide other overlays** with **Hide HUD** hides VATS Unchained target labels. Widescreen also hides them.
 - **The camera you had** is kept and checked: third person orbit and zoom, and your view direction, put back
   when leaving a free-camera killcam.
 - **When**: a chance for any kill, and separate (higher) chances for sneak kills, critical kills,
@@ -135,7 +133,7 @@ Everything is set in-game: Pause menu -> Mod Config -> **Exit Wound**. Changes a
   (**Show your character**, on by default). The camera takes over a few frames after the switch, once your
   third person body is drawn.
 
-## It always gives everything back
+## After the scene
 
 The things that tend to go wrong with killcam mods are handled in code:
 
@@ -167,24 +165,10 @@ The things that tend to go wrong with killcam mods are handled in code:
 ## Works with
 
 - **B.H.O.P.**: your momentum carries on through the killcam (in the air you keep flying, in slow motion).
-- **VATS Unchained**: Exit Wound asks it (through its `VATSUnchained_IsRealtimeActive` export) whether
-  realtime VATS is on. Killcams can play during realtime VATS (setting "During realtime VATS"): time slows
-  further. VATS Unchained sets its speed every frame but only owns it while it stays what it set, so after
-  the killcam Exit Wound hands back 100%: realtime VATS takes its own slow motion up again the next frame
-  and puts full speed back itself when it ends. Never stuck in slow motion, also if realtime VATS ended
-  during the killcam. With Jet (or another slow motion) on before realtime VATS, that speed is handed back
-  as it was. Safety net: once realtime VATS is off, a game still slowed 2 seconds later is put
-  back to full speed. Its target labels count as an overlay (hidden during killcams,
-  never mistaken for a menu; hidden again if realtime VATS is switched on mid-killcam). Its enemy/body-part highlight (VATS Unchained 1.2.5) is taken out of the shot during killcams and comes back on its own right after; realtime VATS carries on untouched. Its armed critical
-  strikes aren't marked critical in the hit, so they're covered by their own chance: **Realtime VATS
-  kill**. Its hotkeys and its VATS / Pip-Boy buttons are handled by its own input handler and may still
-  work during a killcam: switching realtime VATS on or off then is handled (the speed still ends right). Fallout's own VATS never gets a killcam.
-- **True Third Person**: it replaces the game's third person camera, so killcams always use the free camera
-  with it installed ("keep moving" pauses your controls for the killcam instead; nothing else changes). In
-  third person during realtime VATS, its camera doesn't turn with your character, so VATS Unchained's view
-  lock (which turns your character) won't move the view: set `OnlyWhenRelaxed=1` in `TrueThirdPerson.ini`
-  (the game's own camera while your gun is ready, which VATS always is) or turn off **Third person during
-  VATS**. The log says so when it sees that combination.
+- **VATS Unchained RD 1.3.0** uses confirmed deaths during realtime VATS. Prediction and the replay close-up stay off so burst fire continues normally. When Gun Fu or manual targeting switches to another actor, the camera yields. Losing the lock alone leaves the scene running.
+- **Target highlight** follows the overlay setting. On the recognized stock 1.3.0 build, Exit Wound temporarily changes one branch displacement in memory to use the mod's own highlight cleanup path. The original byte is restored on exit. No DLL file is edited. Unknown builds use available exports and menu visibility only, without direct target or ownership checks.
+- **Slow motion** uses the live ownership flag on the recognized build. If VATS owned time, Exit Wound returns to 1x so VATS can resume its own speed. An external timer change ends Exit Wound's control. Other builds use the configured percentage as an estimate, reading the plugin INI, MCM defaults and MCM user settings in order.
+- **True Third Person** no longer forces the free camera. **Keep moving** uses the third-person camera with gameplay controls. If the camera conflicts with view lock, set `OnlyWhenRelaxed=1` in `TrueThirdPerson.ini`. Extra VATS smoothing stays off when TTP controls the camera.
 - **DEF_UI, FallUI HUD, HUDFramework** and other HUD replacers: hidden like the vanilla HUD (Exit Wound
   hides the HUD menu itself, whatever HUDMenu.swf it uses; HUDFramework widgets live inside it). Overlays
   drawn outside the game's menus (ImGui tools such as DearModdingUI) can't be hidden.

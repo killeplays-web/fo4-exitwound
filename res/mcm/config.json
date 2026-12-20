@@ -45,7 +45,7 @@
           "id": "iStartOn:Trigger",
           "text": "Start",
           "type": "dropdown",
-          "help": "When someone dies: the killcam starts once the shot has landed. On the killing shot: the moment you fire, if the shot should kill, so the camera leaves with the bullet. Predicted from the target's health and the damage your recent hits with that gun did (armour and perks included); a wrong guess ends the killcam at once. Guns only; until a gun has hit something there's nothing to go on, so it's the normal killcam.",
+          "help": "When someone dies waits for a confirmed kill. On the killing shot predicts lethal gun hits from recent damage. Realtime VATS always waits for a confirmed kill.",
           "valueOptions": {
             "options": [
               "When someone dies",
@@ -88,7 +88,7 @@
           "id": "iKillcamControls:Trigger",
           "text": "Controls during killcam",
           "type": "dropdown",
-          "help": "Paused: you stand still while the killcam plays. Keep moving: you can move, look and jump while it plays (your third person camera is driven instead of the free camera, so you're in the shot). Like realtime VATS: keep moving during VATS Unchained's realtime VATS, which gives you full control, and paused otherwise. VATS, the Pip-Boy and switching view stay paused either way. With True Third Person installed, controls are always paused (its camera can't be driven).",
+          "help": "Keep moving lets you move, aim and fire during the scene, including with True Third Person. Like realtime VATS keeps controls only during realtime VATS. Paused uses the free camera.",
           "valueOptions": {
             "options": [
               "Paused",
@@ -111,7 +111,7 @@
           "id": "iFireReplay:Camera",
           "type": "dropdown",
           "text": "Firing replay",
-          "help": "For confirmed gun kills with Show your character enabled. Auto shows a short side view with live firing, captured upper-body motion or a gentle recoil fallback. Recorded only skips the fallback. A new shot or reload takes priority. Live projectile cameras and quick VATS keep their original timing.",
+          "help": "Auto shows live fire, recorded movement or a small recoil motion. Recorded only skips the fallback. A new shot or reload takes priority. Projectile cameras and realtime VATS skip replay.",
           "valueOptions": {
             "options": [
               "Off",
@@ -497,7 +497,7 @@
           "id": "bHideOverlays:Camera",
           "text": "Hide other overlays",
           "type": "switcher",
-          "help": "Also hides other mods' on-screen overlays (minimap, actor widgets, vignettes, floating subtitles). They always come back afterwards.",
+          "help": "With Hide HUD enabled, hide mod widgets and VATS Unchained target labels. Also hides the target highlight on the supported RD 1.3.0 build.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
@@ -533,7 +533,7 @@
           "id": "bInSlowMotion:Trigger",
           "text": "During other slow motion",
           "type": "switcher",
-          "help": "Also while Jet, VATS Unchained's realtime VATS or a bullet-time mod already slows time. The killcam slows time further, then gives back exactly the speed that was on before. Fallout's own VATS never gets one: it has its own killcam.",
+          "help": "Allow killcams during Jet or another slowdown. Exit Wound leaves the speed alone if another effect takes over.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
@@ -542,7 +542,7 @@
           "id": "bInRealtimeVATS:Trigger",
           "text": "During realtime VATS",
           "type": "switcher",
-          "help": "Also during VATS Unchained's realtime VATS. The killcam slows time further, then hands realtime VATS its speed back; if realtime VATS ends meanwhile or later, the game goes back to full speed (never stuck in slow motion). Fallout's own VATS never gets a killcam: it has its own.",
+          "help": "Use confirmed kills during realtime VATS. Firing replay and prediction stay off. Switching targets on supported RD 1.3.0 ends the scene so you can keep firing.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }

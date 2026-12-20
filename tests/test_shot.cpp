@@ -6,6 +6,7 @@
 #include "../src/core/KeepFields.h"
 
 #include "../src/core/FireReplay.h"
+#include "../src/core/VatsCompat.h"
 #include <limits>
 #include <string>
 
@@ -128,6 +129,38 @@ static void TestClearance()
 
 int main()
 {
+	{
+		using namespace kc::vats;
+		float speed = readSpeed("[Realtime]\nfTimePercent=55", .30f);
+		Near(speed, .55f, 1e-6, "VU plugin defaults are percentages");
+		speed = readSpeed("\xef\xbb\xbf[REALTIME]\r\n fTimePercent = 80 ; MCM\r\n", speed);
+		Near(speed, .80f, 1e-6, "VU MCM defaults override plugin defaults");
+		std::string wide("\xff\xfe", 2);
+		for (char c : std::string("[Realtime]\nfTimePercent=24.5\n")) {
+			wide += c;
+			wide += '\0';
+		}
+		speed = readSpeed(wide, speed);
+		Near(speed, .245f, 1e-6, "VU UTF-16 user setting takes precedence");
+		Near(readSpeed("[Realtime]\nfTimePercent=0.9", speed), .05f, 1e-6, "VU minimum is five percent");
+		Near(readSpeed("[Realtime]\nfTimePercent=120", speed), 1, 1e-6, "VU maximum is normal time");
+		Check(readSpeed("[Realtime]\nfTimePercent=nan\nfTimePercent=6x\n[Other]\nfTimePercent=50", speed)==speed,
+			"Bad or unrelated VU settings preserve the last valid value");
+		Check(ownsSlowdown(true,true,true,.4f,.3f,.4f), "Live VU ownership takes priority over cached settings");
+		Check(!ownsSlowdown(true,true,false,.3f,.3f,.3f), "Jet at VU's configured speed stays external");
+		Check(!ownsSlowdown(true,true,true,.3f,.3f,.5f), "A different live speed supersedes stale VU ownership");
+		Check(!ownsSlowdown(false,true,true,.3f,.3f,.3f), "No VU handoff outside realtime mode");
+		Check(ownsSlowdown(true,false,false,0,.25f,.25f), "Export-only VU fallback recognizes configured speed");
+		const Timer t{.08f,.08f};
+		Check(t.valid() && t.unchanged(t), "Unchanged timer can be restored");
+		Check(!t.unchanged({.08f,.3f}), "New target multiplier releases the timer");
+		Check(!t.unchanged({.3f,.08f}), "New live multiplier releases the timer");
+		Check(!Timer{0,1}.valid(), "Paused timer is left alone");
+		Check(!retargeted(7,7) && !retargeted(7,0), "Burst or a cleared lock keeps the current scene");
+		Check(retargeted(7,8) && !retargeted(0,8), "Only a known different target interrupts the camera");
+		Check(interactive(1,false) && interactive(1,true), "Keep moving always retains gameplay controls");
+		Check(!interactive(0,true) && !interactive(2,false) && interactive(2,true), "Paused and VATS-only controls stay distinct");
+	}
 	{
 		using namespace kc::replay;
 		const Basis b{{1,0,0},{0,1,0},{0,0,1}};

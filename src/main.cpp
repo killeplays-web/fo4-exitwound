@@ -29,7 +29,7 @@ namespace
 		{
 			if (!a_event.opening && (a_event.menuName == "PauseMenu"sv || a_event.menuName == "MainMenu"sv)) {
 				if (auto task = F4SE::GetTaskInterface()) {
-					task->AddTask([]() { FireReplay::clear(); SlowHold::Reset(); LoadConfig(); });
+					task->AddTask([]() { FireReplay::clear(); SlowHold::Reset(); LoadConfig(); VU::Reload(); TTP::Find(); });
 				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
@@ -69,14 +69,17 @@ namespace
 			StartFrameTick();
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
-			Killcam::End("loading a save", true);
+			Killcam::End(true);
+			Killcam::g_vatsPov = {};
+			Killcam::g_cooldownUntil = 0;
+			Killcam::Ragdoll::g_rd = {};
+			Kills::Reset();
 			FireReplay::clear();
 			Bars::Reset();
 			SlowHold::Reset();
-			Killcam::DisarmWatch();
 			break;
 		case F4SE::MessagingInterface::kPreSaveGame:
-			Killcam::End("saving");
+			Killcam::End();
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
@@ -84,6 +87,7 @@ namespace
 			SlowHold::Reset();
 			if (auto task = F4SE::GetTaskInterface()) {
 				task->AddTask([]() {
+					VU::Reload();
 					Killcam::InstallCameraHooks();
 					SlowHold::Install();
 				});
@@ -102,6 +106,5 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	if (auto messaging = F4SE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnMessage);
 	}
-	(void)0;
 	return true;
 }

@@ -321,7 +321,13 @@ namespace
 	// ---------------------------------------------------------------------
 	namespace Hud
 	{
-		std::vector<Scaleform::Ptr<RE::IMenu>> g_hidden;
+		struct Hidden
+		{
+			Scaleform::Ptr<RE::IMenu> menu;
+			Scaleform::Ptr<Scaleform::GFx::Movie> movie;
+		};
+		std::vector<Hidden> g_hidden;
+		bool g_vatsHidden{};
 
 		bool NeverHide(std::string_view a_name)
 		{
@@ -334,22 +340,6 @@ namespace
 			return false;
 		}
 
-		// VATS Unchained's limb selection / target labels: with a VATS Unchained that has the
-		// VATSUnchained_SetOverlayHidden export they are closed (and kept closed) by the plugin itself, which is
-		// cleaner than hiding its movie. Called every frame of a killcam (a heartbeat: VATS Unchained lets the
-		// menu come back by itself if nothing renews it for 5 s) with true, and once with false when it ends.
-		bool VatsOverlayManaged()
-		{
-			return VU::OverlayControl() && (g_cfg.hideHUD || g_cfg.widescreen) && (g_cfg.hideOverlays || g_cfg.widescreen);
-		}
-
-		void VatsOverlay(bool a_hidden)
-		{
-			if (!a_hidden || VatsOverlayManaged()) {  // un-hiding is always safe (nothing hidden: nothing happens)
-				VU::SetOverlayHidden(a_hidden);
-			}
-		}
-
 		void Hide()
 		{
 			auto ui = RE::UI::GetSingleton();
@@ -358,7 +348,10 @@ namespace
 			if (!ui || !hud) {
 				return;
 			}
-			VatsOverlay(true);  // closes VATS Unchained's labels (through the message queue: takes a frame); the loop below hides the movie at once
+			if (overlays) {
+				VU::SetOverlayHidden(true);
+				g_vatsHidden = true;
+			}
 			for (const auto& menu : ui->menuStack) {
 				if (!menu || !menu->uiMovie) {
 					continue;
@@ -369,20 +362,33 @@ namespace
 					continue;
 				}
 				menu->uiMovie->SetVisible(false);
-				g_hidden.push_back(menu);
+				const auto seen = [&](const Hidden& h) {
+					return h.menu.get() == menu.get() && h.movie.get() == menu->uiMovie.get();
+				};
+				if (std::none_of(g_hidden.begin(), g_hidden.end(), seen)) {
+					g_hidden.push_back({ menu, menu->uiMovie });
+				}
 				
 			}
 		}
 
 		void Restore()
 		{
-			for (const auto& menu : g_hidden) {
-				if (menu && menu->uiMovie) {
-					menu->uiMovie->SetVisible(true);
+			if (auto ui = RE::UI::GetSingleton()) {
+				for (const auto& h : g_hidden) {
+					for (const auto& live : ui->menuStack) {
+						if (live.get() == h.menu.get() && live->uiMovie.get() == h.movie.get()) {
+							h.movie->SetVisible(true);
+							break;
+						}
+					}
 				}
 			}
-			g_hidden.clear();    // lets go of the old VATS Unchained menu first,
-			VatsOverlay(false);  // then VATS Unchained opens a fresh one if realtime VATS is still on
+			g_hidden.clear();
+			if (g_vatsHidden) {
+				VU::SetOverlayHidden(false);
+				g_vatsHidden = false;
+			}
 		}
 	}
 

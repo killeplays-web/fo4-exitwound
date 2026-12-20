@@ -129,13 +129,9 @@ namespace
 			if (!g_keep.valid) {
 				return;
 			}
-			const int fields = kc::Put(g_keep.third);
-			bool angleMoved = false;
+			static_cast<void>(kc::Put(g_keep.third));
 			if (auto player = RE::PlayerCharacter::GetSingleton()) {
-				angleMoved = PutAngle(*player, g_keep);
-			}
-			if (fields > 0 || angleMoved) {
-				(void)0;
+				static_cast<void>(PutAngle(*player, g_keep));
 			}
 		}
 
@@ -151,10 +147,11 @@ namespace
 			float                       rate{ 1.0f };      // how fast it runs now (eases toward the held / not held rate)
 			kc::V3                      aimSmooth;
 			float                       savedTime{ 1.0f };  // game speed before the killcam
-			float                       lastSetTime{ 1.0f };
-			bool                        ownTime{ false };   // false once another mod changes the speed: we stop touching it
-			bool                        vuAtStart{ false }; // VATS Unchained's realtime VATS was on when the killcam started
-			float                       vuSpeed{ 0.30f };   // its own speed setting, read once at the start
+			kc::vats::Timer             timer{};
+			bool                        ownTime{};
+			bool                        changedTime{};
+			bool                        vuOwned{};
+			std::uint32_t               victimHandle{};
 			bool                        playerWeaponDrawn{ false };  // your weapon was out when the killcam started
 			bool                        awaitDeath{ false };         // started on the shot: the victim hasn't died yet
 			float                       arrivalGame{ 0.0f };         // a flying bullet's travel time (game seconds; 0: instant)
@@ -185,7 +182,7 @@ namespace
 			bool                        haveFloor{ false };
 			RE::NiPointer<RE::Actor>    witness;          // witness camera: the NPC it films from
 			kc::V3                      anchorSmooth;     // their head, smoothed
-			const char*                 reason{ "" };
+
 			const char*                 camera{ "" };      // the camera's name (CameraName)
 			Clock::time_point           deathAt;           // when the death started playing out (phase 1)
 			Clock::time_point           glideAt;           // when the glide back started (phase 2)
@@ -427,7 +424,7 @@ namespace
 		}
 
 		template <int N>
-		void HookState(RE::TESCameraState* a_state, const char* a_name)
+		void HookState(RE::TESCameraState* a_state)
 		{
 			if (!a_state || g_hookedState[N]) {
 				return;
@@ -438,7 +435,6 @@ namespace
 			REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(vtbl + 0x0C), reinterpret_cast<std::uintptr_t>(&HookedGetRotationN<N>));
 			g_origTransN[N] = reinterpret_cast<GetTrans_t>(vtbl[0x0D]);
 			REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(vtbl + 0x0D), reinterpret_cast<std::uintptr_t>(&HookedGetTranslationN<N>));
-			(void)0;
 		}
 
 		void InstallCameraHooks()
@@ -453,8 +449,8 @@ namespace
 				return;
 			}
 			g_freeState = free;
-			HookState<0>(free, "free");
-			HookState<1>(cam->cameraStates[RE::CameraStates::k3rdPerson].get(), "third person");
+			HookState<0>(free);
+			HookState<1>(cam->cameraStates[RE::CameraStates::k3rdPerson].get());
 		}
 
 		// Is a hooked camera the one being shown?
@@ -462,7 +458,7 @@ namespace
 
 		// Compare our rotation maths with the game's own first person camera at a known view direction, and
 		// keep whichever of the 8 possible layouts matches. Needs you looking a bit up or down.
-		void Calibrate(bool a_log)
+		void Calibrate()
 		{
 			auto cam = RE::PlayerCamera::GetSingleton();
 			auto player = RE::PlayerCharacter::GetSingleton();
@@ -483,16 +479,8 @@ namespace
 			const int  best = kc::BestConvention(known, { game.w, game.x, game.y, game.z }, match, second);
 			const bool sure = match > 0.995f && second < 0.985f;
 			if (sure) {
-				const auto c = kc::ConventionFromIndex(best);
-				const bool changed = !g_convKnown || c.conjugate != g_conv.conjugate || c.flipPitch != g_conv.flipPitch || c.flipYaw != g_conv.flipYaw;
-				g_conv = c;
+				g_conv = kc::ConventionFromIndex(best);
 				g_convKnown = true;
-				if (changed || a_log) {
-					(void)0;
-				}
-			} else if (a_log && !g_convKnown) {  // (once known, a reading that can't tell layouts apart is just skipped)
-				REX::WARN("camera rotation layout not certain: best {} match {:.4f}, next {:.4f} | yaw {:.3f} pitch {:.3f} | game ({:.4f} {:.4f} {:.4f} {:.4f})",
-					best, match, second, known.yaw, known.pitch, game.w, game.x, game.y, game.z);
 			}
 		}
 
@@ -508,29 +496,32 @@ namespace
 			return cam && cam->currentState && cam->currentState.get() == g_freeState;
 		}
 
-		// The game speed. Fallout keeps two: the speed now and the speed it's easing toward (VATS Unchained
-		// eases into its slow motion instead of jumping). The one that counts is where it's heading.
-		float GameSpeed()
+		// Track current speed and the destination of any transition independently.
+		kc::vats::Timer TimerSnapshot()
 		{
-			const float target = RE::BSTimer::QGlobalTimeMultiplierTarget();
-			const float now = RE::BSTimer::QGlobalTimeMultiplier();
-			return std::isfinite(target) && target > 0.0f && target <= 4.0f ? target : now;
+			return { RE::BSTimer::QGlobalTimeMultiplier(), RE::BSTimer::QGlobalTimeMultiplierTarget() };
 		}
 
-		// Still the speed Exit Wound set? (Either value matching counts: setting it "now" may or may not
-		// touch the target as well.)
-		bool SpeedIsOurs(float a_set)
+		float GameSpeed()
 		{
-			return std::fabs(RE::BSTimer::QGlobalTimeMultiplier() - a_set) < 0.002f ||
-			       std::fabs(RE::BSTimer::QGlobalTimeMultiplierTarget() - a_set) < 0.002f;
+			const float speed = RE::BSTimer::QGlobalTimeMultiplier();
+			return std::isfinite(speed) && speed > 0.0f && speed <= 4.0f ? speed : 1.0f;
+		}
+
+		// Both the live speed and a pending transition belong to the last writer.
+		bool SpeedIsOurs()
+		{
+			return g_run.timer.unchanged(TimerSnapshot());
 		}
 
 		void SetGameSpeed(float a_speed)
 		{
 			if (auto timer = RE::BSTimer::GetSingleton()) {
+				if (a_speed == g_run.timer.current) return;
 				timer->SetGlobalTimeMultiplier(a_speed, true);
+				g_run.timer = TimerSnapshot();
+				g_run.changedTime = true;
 			}
-			g_run.lastSetTime = a_speed;
 		}
 
 		// ---- Bodies that fly off when the speed comes back ----
@@ -554,7 +545,6 @@ namespace
 				float                            accReal{ 0.0f };
 				int                              over{ 0 };
 				int                              calms{ 0 };
-				float                            fastest{ 0.0f };
 				bool                             active{ false };
 				long long                        untilMs{ 0 };
 			} g_rd;
@@ -618,9 +608,6 @@ namespace
 					return;
 				}
 				if (!g_rd.active && NowMs() > g_rd.untilMs) {
-					if (g_rd.calms > 0 ) {
-						(void)0;
-					}
 					g_rd = {};
 					return;
 				}
@@ -650,7 +637,6 @@ namespace
 				if (!std::isfinite(speed)) {
 					return;
 				}
-				g_rd.fastest = std::max(g_rd.fastest, speed);
 				g_rd.over = speed > kFling ? g_rd.over + 1 : 0;
 				if (g_rd.over < 2 || g_rd.calms >= kMaxCalms) {
 					return;  // one fast reading can be a limb coming off; two in a row is a body flying
@@ -658,52 +644,12 @@ namespace
 				g_rd.over = 0;
 				++g_rd.calms;
 				SetVelocity(ref, v * (kCalm / speed));
-				(void)0;
 			}
-		}
-
-		// ---- Safety net: never stuck in slow motion after a killcam during realtime VATS. Once realtime VATS
-		// is off and the game is still slowed 2 seconds later, nothing is going to put it back (VATS Unchained
-		// only restores a speed it still owns), so Exit Wound does.
-		struct Watch
-		{
-			bool      on{ false };
-			long long offSinceMs{ 0 };
-		} g_watch;
-
-		void ArmWatch() { g_watch = { true, 0 }; }
-		void DisarmWatch() { g_watch = {}; }
-
-		void TickWatch()
-		{
-			if (!g_watch.on) {
-				return;
-			}
-			if (VU::RealtimeActive()) {
-				g_watch.offSinceMs = 0;  // realtime VATS on: its slow motion is fine
-				return;
-			}
-			const long long now = NowMs();
-			if (g_watch.offSinceMs == 0) {
-				g_watch.offSinceMs = now;
-				return;
-			}
-			if (now - g_watch.offSinceMs < 2000) {
-				return;
-			}
-			const float speed = std::min(RE::BSTimer::QGlobalTimeMultiplier(), RE::BSTimer::QGlobalTimeMultiplierTarget());
-			if (speed < 0.98f) {
-				if (auto timer = RE::BSTimer::GetSingleton()) {
-					timer->SetGlobalTimeMultiplier(1.0f, true);
-				}
-				REX::WARN("realtime VATS is off but the game was still at {:.0f}% speed: back to full speed", speed * 100.0f);
-			}
-			DisarmWatch();
 		}
 
 		// End the killcam and give everything back. a_loading: a save is being loaded (the game resets the
 		// camera itself, so it's left alone).
-		void End(const char* /*a_why*/, bool a_loading = false)
+		void End(bool a_loading = false)
 		{
 			if (!g_active.exchange(false)) {
 				return;
@@ -716,25 +662,10 @@ namespace
 			g_run.replay.stop(a_loading);
 			FireReplay::clear();
 			g_awaitVictim = 0;
-			// game speed: back to what it was, unless another mod has changed it meanwhile (then it's theirs)
-			if (g_run.ownTime) {
-				if (SpeedIsOurs(g_run.lastSetTime)) {
-					float back = g_run.savedTime;
-					// realtime VATS's own slow motion (not Jet's or another mod's that was on before it)
-					const bool vuSlow = g_run.vuAtStart && back < 0.98f && std::fabs(back - g_run.vuSpeed) < 0.01f;
-					if (vuSlow) {
-						// Hand realtime VATS full speed, not its own slow motion. VATS Unchained sets its speed every
-						// frame and owns it only while the speed stays what it set; the killcam changed it, so it let
-						// go. Given 100% back it takes its slow motion up again on the next frame (and owns it, so it
-						// puts full speed back itself when realtime VATS ends). Given its 30% back it would never own
-						// it again, and the game would stay slowed after realtime VATS ended.
-						back = 1.0f;
-						(void)0;
-					} else if (g_run.vuAtStart && back < 0.98f) {
-						(void)0;
-					}
-					SetGameSpeed(back);
-				}
+			// VU relinquishes a changed multiplier and can reacquire it at 1x.
+			// Never reset an unrelated slowdown or overwrite an external transition.
+			if (g_run.changedTime && g_run.ownTime && SpeedIsOurs()) {
+				SetGameSpeed(g_run.vuOwned ? 1.0f : g_run.savedTime);
 			}
 			if (g_run.ownFov) {
 				if (auto cam = RE::PlayerCamera::GetSingleton(); cam && std::fabs(cam->worldFOV - g_run.lastFov) < 0.05f) {
@@ -767,7 +698,6 @@ namespace
 					auto player = RE::PlayerCharacter::GetSingleton();
 					if (player && !player->IsDead(false) && !player->GetWeaponMagicDrawn()) {
 						player->DrawWeaponMagicHands(true);
-						(void)0;
 					}
 				};
 				if (auto task = F4SE::GetTaskInterface()) {
@@ -793,7 +723,7 @@ namespace
 			const float deathS = hadDeath ? secs(g_run.deathAt, hadGlide ? g_run.glideAt : endT) : 0.0f;
 			const float glideS = hadGlide ? secs(g_run.glideAt, endT) : 0.0f;
 			const float total = secs(g_run.start, endT);
-			(void)0;
+
 			if (g_cfg.showCamera && !a_loading) {
 				static std::string msg;
 				msg = std::format("Exit Wound: {} - {:.1f} s (shot {:.1f} + death {:.1f} + glide {:.1f})", g_run.camera, total, shotS, deathS, glideS);
@@ -1123,14 +1053,14 @@ namespace
 		}
 
 		// a_kind: 0 gun, 1 melee, 2 explosive
-		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, const char* a_reason, std::uint32_t gun = 0, long long hit = 0)
+		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, std::uint32_t gun = 0, long long hit = 0)
 		{
 			auto cam = RE::PlayerCamera::GetSingleton();
 			auto player = RE::PlayerCharacter::GetSingleton();
 			if (!cam || !player || !a_victim || g_active.load() || !g_freeState || !cam->currentState) {
 				return false;
 			}
-			Calibrate(false);
+			Calibrate();
 			KeepCapture();  // the camera you have now, before anything below changes it
 			const bool playerWeaponDrawn = player->GetWeaponMagicDrawn();
 
@@ -1150,8 +1080,11 @@ namespace
 			// in first person the game may not draw your body for a free camera: show your character by going
 			// to third person first (and back to first person afterwards)
 			// your controls: paused (free camera) or kept (your own third person camera, driven by the killcam)
-			// (True Third Person replaces the third person camera, so it can't be driven: free camera then)
-			const bool keep = !TTP::Present() && (g_cfg.killcamControls == 1 || (g_cfg.killcamControls == 2 && VU::RealtimeActive()));
+			// Chain the third-person camera getters even with TTP. Never switch an
+			// interactive scene to free camera just because another camera mod loaded.
+			const bool keep = kc::vats::interactive(g_cfg.killcamControls, VU::RealtimeActive());
+			const auto victimHandle = VU::RD130::base ? RE::ObjectRefHandle(a_victim).get_handle() : 0u;
+			if (kc::vats::retargeted(victimHandle, VU::Target())) return false;
 			bool       switchedToThird = false;
 			const auto startId = cam->currentState->id.get();
 			if ((g_cfg.showPlayer || keep) && (startId == RE::CameraStates::kFirstPerson || startId == RE::CameraStates::kIronSights)) {
@@ -1224,26 +1157,19 @@ namespace
 			g_run.witness = p.style == kc::Style::kWitness ? g_pickedWitness : RE::NiPointer<RE::Actor>{};
 			g_run.anchorSmooth = p.anchor;
 			g_pickedWitness.reset();
-			g_run.reason = a_reason;
+
+			g_run.timer = TimerSnapshot();
 			g_run.savedTime = GameSpeed();
-			g_run.vuAtStart = VU::RealtimeActive();
-			g_run.vuSpeed = g_run.vuAtStart ? VU::RealtimeSpeed() : 0.30f;
+			g_run.vuOwned = VU::OwnsSlowdown(g_run.savedTime);
+			g_run.victimHandle = victimHandle;
 			g_run.playerWeaponDrawn = playerWeaponDrawn;
 			g_run.limb = a_limb;
 			g_run.bodySize = bodySize;
 			g_run.savedFov = cam->worldFOV;
 			g_run.lastFov = cam->worldFOV;
 			g_run.ownFov = g_cfg.fovStyle != 0 && std::isfinite(cam->worldFOV) && cam->worldFOV > 20.0f && cam->worldFOV < 150.0f;
-			if (g_run.vuAtStart) {
-				ArmWatch();  // watched until realtime VATS is off and the speed is back to normal
-			} else {
-				DisarmWatch();
-			}
-			if (!std::isfinite(g_run.savedTime) || g_run.savedTime <= 0.0f || g_run.savedTime > 4.0f) {
-				g_run.savedTime = 1.0f;
-			}
 			std::optional<kc::Pose> intro;
-			if (!g_planKillingShot && !g_run.quick && a_kind == 0 && playerWeaponDrawn &&
+			if (!g_planKillingShot && !VU::RealtimeActive() && a_kind == 0 && playerWeaponDrawn &&
 			    (switchedToThird || startId == RE::CameraStates::k3rdPerson)) {
 				intro = g_run.replay.start(player, gun, hit);
 			}
@@ -1263,8 +1189,7 @@ namespace
 			g_sceneHitMs = NowMs();
 			g_active = true;
 
-			g_run.ownTime = true;
-			SetGameSpeed(g_run.savedTime);
+			g_run.ownTime = g_run.timer.valid() && (g_run.vuOwned || kc::vats::matches(g_run.timer.current, g_run.timer.target));
 			Hud::Hide();
 			if (g_cfg.widescreen) {
 				Bars::Show(true);
@@ -1272,7 +1197,7 @@ namespace
 			Controls::Set(true, keep);
 
 			g_run.camera = CameraName(p);
-			(void)0;
+
 			return true;
 		}
 
@@ -1303,14 +1228,12 @@ namespace
 					if (auto third = cam->cameraStates[RE::CameraStates::k3rdPerson].get()) {
 						cam->SetState(third);
 						g_vatsPov.switched = cam->currentState && cam->currentState->id.get() == RE::CameraStates::k3rdPerson;
-						(void)0;
 					}
 				}
 			} else if (!on && g_vatsPov.wasOn && g_vatsPov.switched) {
 				if (id == RE::CameraStates::k3rdPerson) {
 					if (auto firstState = cam->cameraStates[RE::CameraStates::kFirstPerson].get()) {
 						cam->SetState(firstState);
-						(void)0;
 					}
 				}
 				g_vatsPov.switched = false;
@@ -1336,7 +1259,6 @@ namespace
 					const auto pr = static_cast<RE::Projectile*>(proj.get());
 					kc::PlanFollow(g_run.plan, ToV3(proj->data.location), ToV3(pr->velocity), g_cfg.chaseDistance, g_run.plan.orbitSign);
 					SyncPose();
-					(void)0;
 				} else if (NowMs() > g_run.seekUntilMs) {
 					g_run.seekProjectile = false;  // none (the weapon hits instantly): the bullet flight it already is
 					
@@ -1484,21 +1406,24 @@ namespace
 			{
 				auto cam = RE::PlayerCamera::GetSingleton();
 				auto me = RE::PlayerCharacter::GetSingleton();
-				g_vs.wanted = g_cfg.vatsSmooth > 0 && !g_active.load() && me && cam && cam->currentState &&
+				g_vs.wanted = TTP::GameCamera() && g_cfg.vatsSmooth > 0 && !g_active.load() && me && cam && cam->currentState &&
 				              cam->currentState.get() == g_hookedState[1] && VU::RealtimeActive();
 				if (me && (g_vs.wanted || g_vs.engaged)) {
 					g_vs.pivot = Scene::Head(me);
 				}
 			}
 			if (!g_active.load()) {
-				TickWatch();
 				FireReplay::record();
 				// while nothing plays: keep the rotation layout checked, every few seconds, for free
 				if (const long long now = NowMs(); now - g_lastCalibrateMs > (g_convKnown ? 20000 : 1500)) {
 					g_lastCalibrateMs = now;
-					Calibrate(false);
+					Calibrate();
 				}
 				return;
+			}
+			// A cleared lock is normal on death. Yield only for a different live lock.
+			if (kc::vats::retargeted(g_run.victimHandle, VU::Target())) {
+				return End();
 			}
 			const float real = Elapsed(g_run.start);
 			const auto  nowT = Clock::now();
@@ -1507,20 +1432,20 @@ namespace
 			if (g_run.enterFreeIn > 0) {
 				// waiting for your third person body to be drawn before the free camera starts (see Start)
 				if (MenuOpen()) {
-					return End("a menu opened");
+					return End();
 				}
 				if (--g_run.enterFreeIn > 0) {
 					return;
 				}
 				auto cam = RE::PlayerCamera::GetSingleton();
 				if (!cam || !cam->currentState || cam->currentState->id.get() != RE::CameraStates::k3rdPerson) {
-					return End("the camera was changed by something else");
+					return End();
 				}
 				cam->ToggleFreeCameraMode(false);
 				if (!InFreeCamera()) {
 					REX::WARN("killcam: the free camera didn't start (state {}), skipped",
 						cam->currentState ? static_cast<int>(cam->currentState->id.get()) : -1);
-					return End("the free camera didn't start");
+					return End();
 				}
 				g_run.enteredFree = true;
 				g_run.start = nowT;  // the shot starts now
@@ -1542,14 +1467,14 @@ namespace
 			auto        ui = RE::UI::GetSingleton();
 			auto        player = RE::PlayerCharacter::GetSingleton();
 			if (ui && MenuOpen()) {
-				return End("a menu opened");
+				return End();
 			}
 			if (!player || player->IsDead(false)) {
-				return End("you died");
+				return End();
 			}
 			if (!InDrivenCamera()) {
 				g_run.enteredFree = false;  // something else took the camera: leave it with them
-				return End("the camera was changed by something else");
+				return End();
 			}
 			if (inserting) {
 				const auto frame = g_run.replay.tick(player, dt * g_run.rate);
@@ -1572,7 +1497,7 @@ namespace
 				(watch ? g_run.deathAt : g_run.glideAt) = nowT;
 				
 				if (g_run.phase == 2 && !BeginReturn()) {
-					return End("done");
+					return End();
 				}
 			}
 			if (g_run.phase == 1) {
@@ -1584,22 +1509,22 @@ namespace
 					g_run.phaseAt = nowT;
 					g_run.glideAt = nowT;
 					if (!BeginReturn()) {
-						return End("done");
+						return End();
 					}
 				}
 			}
 			if (g_run.phase == 2) {
 				if (Elapsed(g_run.phaseAt) >= g_cfg.returnTime) {
-					return End("done");
+					return End();
 				}
 				RefreshReturn();
 			}
 			const float extra = (g_cfg.fullDeath ? 12.0f : 0.0f) + g_cfg.returnTime;  // the two after-shot phases
 			if (real > 12.0f + extra) {
-				return End("longest possible killcam");
+				return End();
 			}
 			if (g_run.phase == 0 && real > std::min((g_run.plan.duration + g_run.replay.elapsed) * g_cfg.holdMaxStretch, 15.0f)) {
-				return End("longest killcam reached (hold to slow)");
+				return End();
 			}
 			// started on the shot: wait for the victim to die; if they don't soon after the bullet should have
 			// arrived, the prediction was wrong and the killcam ends at once
@@ -1615,9 +1540,9 @@ namespace
 					g_run.awaitDeath = false;
 					g_awaitVictim = 0;
 				} else if (hitMs > 0 && NowMs() - hitMs > 250) {
-					return End("the shot didn't kill (hit, still alive)");
+					return End();
 				} else if (!following && hitMs == 0 && ((t > g_run.plan.travel + 1.5f && g_run.gameT > g_run.arrivalGame + 0.05f) || real > 12.0f)) {
-					return End("the shot didn't kill (missed)");
+					return End();
 				}
 			}
 			if (following) {
@@ -1700,13 +1625,12 @@ namespace
 
 			// game speed: ours unless someone else changed it
 			if (g_run.ownTime) {
-				if (!SpeedIsOurs(g_run.lastSetTime)) {
+				if (!SpeedIsOurs()) {
 					g_run.ownTime = false;
-					(void)0;
 				} else {
 					// the slow-motion curve on the shot's clock, slowed further by the same amount while held
 					// (worked out fresh every frame: nothing to undo, and End puts the speed back as always)
-					const float slow = g_cfg.slowMotion / 100.0f * g_run.rate;
+					const float slow = std::min(g_cfg.slowMotion / 100.0f, g_run.savedTime) * g_run.rate;
 					const bool  watch = g_cfg.fullDeath && !g_run.quick;
 					const float deathSpeed = std::min(g_cfg.deathSpeed / 100.0f, g_run.savedTime) * g_run.rate;
 					float       speed = slow;
@@ -1730,7 +1654,7 @@ namespace
 					}
 					const float current = GameSpeed();
 					const float blended = current + (speed - current) * (1.0f - std::exp(-12.0f * dt));
-					SetGameSpeed(std::max(0.002f, blended));
+					SetGameSpeed(std::min(g_run.savedTime, std::max(0.002f, blended)));
 				}
 			}
 
@@ -1739,7 +1663,6 @@ namespace
 				if (auto cam = RE::PlayerCamera::GetSingleton()) {
 					if (std::fabs(cam->worldFOV - g_run.lastFov) > 0.05f) {
 						g_run.ownFov = false;  // someone else changed it (a zoom, another mod): theirs now
-						(void)0;
 					} else {
 						static constexpr float kStrength[4]{ 0.0f, 0.6f, 1.0f, 1.5f };
 						float want = kc::FovOffset(g_run.plan, t, kStrength[g_cfg.fovStyle]);
