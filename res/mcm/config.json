@@ -30,6 +30,15 @@
           }
         },
         {
+          "id": "bBulletFlight:Camera",
+          "text": "Bullet flight",
+          "type": "switcher",
+          "help": "On: the camera flies with the bullet, then circles the victim. Off: circles only.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
           "id": "fChance:Trigger",
           "text": "Any kill (%)",
           "type": "slider",
@@ -76,15 +85,6 @@
           }
         },
         {
-          "id": "bFollowProjectile:Trigger",
-          "text": "Follow the projectile",
-          "type": "switcher",
-          "help": "Only with Start: On the killing shot. The camera chases the real projectile you fired, rolling with it, until it hits; then it circles the victim. Weapons that hit instantly have no projectile to follow: the bullet flight instead.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
           "id": "iKillcamControls:Trigger",
           "text": "Controls during killcam",
           "type": "dropdown",
@@ -108,17 +108,15 @@
           }
         },
         {
-          "id": "iFireReplay:Camera",
-          "type": "dropdown",
-          "text": "Firing replay",
-          "help": "Auto shows live fire, recorded movement or a small recoil motion. Recorded only skips the fallback. A new shot or reload takes priority. Projectile cameras and realtime VATS skip replay.",
+          "id": "fDeathWatchMax:Camera",
+          "text": "Longest death watch (s)",
+          "type": "slider",
+          "help": "The camera leaves when the body stops moving. This is the upper limit, in real seconds.",
           "valueOptions": {
-            "options": [
-              "Off",
-              "Recorded only",
-              "Auto"
-            ],
-            "sourceType": "ModSettingInt"
+            "min": 2,
+            "max": 20,
+            "step": 1,
+            "sourceType": "ModSettingFloat"
           }
         }
       ]
@@ -143,18 +141,6 @@
           }
         },
         {
-          "id": "fFlightSpeed:Camera",
-          "text": "Bullet in the air speed (%)",
-          "type": "slider",
-          "help": "Game speed while your bullet is still in the air, so you can watch it fly: only for killcams started On the killing shot with bullets that really fly (Weapons of Fate, HBT and other ballistics mods; Follow the projectile too). Back to Shot speed the moment it hits. 100 = no extra slow down.",
-          "valueOptions": {
-            "min": 0.2,
-            "max": 100,
-            "step": 0.1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
           "id": "fDeathSpeed:Camera",
           "text": "Death speed (%)",
           "type": "slider",
@@ -163,31 +149,6 @@
             "min": 5,
             "max": 100,
             "step": 5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iReturnStyle:Camera",
-          "text": "Back to your view",
-          "type": "dropdown",
-          "help": "Glide: the camera glides back to where you were looking while the speed comes back. Cut: straight back.",
-          "valueOptions": {
-            "options": [
-              "Cut",
-              "Glide"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fReturnTime:Camera",
-          "text": "Glide time (s)",
-          "type": "slider",
-          "help": "How long the glide back takes.",
-          "valueOptions": {
-            "min": 0.1,
-            "max": 2,
-            "step": 0.1,
             "sourceType": "ModSettingFloat"
           }
         },
@@ -215,18 +176,6 @@
             ],
             "sourceType": "ModSettingInt"
           }
-        },
-        {
-          "id": "fHoldSlowPercent:Camera",
-          "text": "Held speed (%)",
-          "type": "slider",
-          "help": "While held: this percent of the killcam's speed. 30 = about three times slower.",
-          "valueOptions": {
-            "min": 5,
-            "max": 100,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
-          }
         }
       ]
     },
@@ -236,98 +185,6 @@
         {
           "type": "section",
           "text": "Cameras"
-        },
-        {
-          "id": "iStyle:Camera",
-          "text": "Camera",
-          "type": "dropdown",
-          "help": "The camera for kills that don't get a wall/ceiling or witness camera. Bullet flight: gun kills further than 350 units fly your bullet's path and then circle the victim; melee, explosions and close kills circle. Circling: always circle the victim. Overview: a still wide shot with you and the victim both in frame. Death close-up: low in front of the victim, pushing in on the death animation. Random: one of those you turn on below. Over your shoulder: behind and beside your head, the victim beyond.",
-          "valueOptions": {
-            "options": [
-              "Bullet flight (else circling)",
-              "Circling",
-              "Overview",
-              "Death close-up",
-              "Random",
-              "Over your shoulder"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "bRandomBullet:Camera",
-          "text": "Random: bullet flight",
-          "type": "switcher",
-          "help": "Style Random may pick the bullet flight (gun kills at range).",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bRandomCircle:Camera",
-          "text": "Random: circle",
-          "type": "switcher",
-          "help": "Style Random may pick the circling shot.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bRandomOverview:Camera",
-          "text": "Random: overview",
-          "type": "switcher",
-          "help": "Style Random may pick the overview.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bRandomCloseUp:Camera",
-          "text": "Random: death close-up",
-          "type": "switcher",
-          "help": "Style Random may pick the death close-up.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bRandomShoulder:Camera",
-          "text": "Random: over your shoulder",
-          "type": "switcher",
-          "help": "Style Random may pick over your shoulder.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "fSpecialChance:Camera",
-          "text": "Use them (% of kills)",
-          "type": "slider",
-          "help": "How often the wall/ceiling camera or the witness camera (when turned on and possible) takes the place of the Camera above. 100 = always, so the Camera (bullet flight, circling...) is only used when neither is possible. Killcams started on the killing shot always fly with the bullet.",
-          "valueOptions": {
-            "min": 0,
-            "max": 100,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "bMountedCamera:Camera",
-          "text": "Wall/ceiling camera",
-          "type": "switcher",
-          "help": "When there's a wall or ceiling near the victim, the camera is fixed to it like a security camera and turns to watch the kill. No wall or ceiling near (out in the open): the Camera above is used.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bWitnessCamera:Camera",
-          "text": "Witness camera",
-          "type": "switcher",
-          "help": "Films the kill from a nearby NPC who can see it: an enemy watching their friend go down, a companion, a settler. Nobody near can see it: the Camera above is used. With the wall/ceiling camera on too, either one at random.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
         },
         {
           "id": "fCameraDistance:Camera",
@@ -763,117 +620,6 @@
           }
         },
         {
-          "id": "fDuration:Camera",
-          "text": "Shot length (s)",
-          "type": "slider",
-          "help": "The shot itself, in real seconds: the bullet flight, circling, wall camera... Not counting the death playing out or the glide back (see above). Starts on the killing shot can last longer while a slow bullet is still on its way.",
-          "valueOptions": {
-            "min": 1,
-            "max": 8,
-            "step": 0.1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fQuickDuration:Trigger",
-          "text": "Quick shot length (s)",
-          "type": "slider",
-          "help": "Shot length for realtime VATS killcams set to Quick. Quick killcams don't watch the death play out, so the fight carries on sooner.",
-          "valueOptions": {
-            "min": 0.5,
-            "max": 3,
-            "step": 0.1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fDeathMin:Camera",
-          "text": "Death: at least (game s)",
-          "type": "slider",
-          "help": "Game seconds after the death it's watched at least, even if the body is already still.",
-          "valueOptions": {
-            "min": 0,
-            "max": 6,
-            "step": 0.5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fDeathMax:Camera",
-          "text": "Death: at most (game s)",
-          "type": "slider",
-          "help": "Target limit in game seconds. The scene can end sooner when the body settles. Recent hits can extend it up to the 12-second real-time aftermath cap.",
-          "valueOptions": {
-            "min": 0.5,
-            "max": 8,
-            "step": 0.5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fHoldMaxStretch:Camera",
-          "text": "Hold: longest shot (x)",
-          "type": "slider",
-          "help": "However long you hold, the shot never lasts more than this many times its length.",
-          "valueOptions": {
-            "min": 1,
-            "max": 5,
-            "step": 0.5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iMountSurfaces:Camera",
-          "text": "Mount on",
-          "type": "dropdown",
-          "help": "Which surfaces the wall/ceiling camera may use. Wall or ceiling: whichever gives the best view (higher spots, a comfortable distance, and you in the shot too score best).",
-          "valueOptions": {
-            "options": [
-              "Wall or ceiling",
-              "Walls only",
-              "Ceilings only"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fMountRange:Camera",
-          "text": "Mount range (units)",
-          "type": "slider",
-          "help": "How far from the victim the wall or ceiling may be. 700 units = about 10 m.",
-          "valueOptions": {
-            "min": 200,
-            "max": 3000,
-            "step": 50,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iWitnessView:Camera",
-          "text": "Witness view",
-          "type": "dropdown",
-          "help": "Over the shoulder: just behind and beside their head, tilted (the angled view uses the Tilt setting). Through their eyes: what they see.",
-          "valueOptions": {
-            "options": [
-              "Over the shoulder",
-              "Through their eyes"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fWitnessRange:Camera",
-          "text": "Witness range (units)",
-          "type": "slider",
-          "help": "How far from the victim the NPC may be. 700 units = about 10 m.",
-          "valueOptions": {
-            "min": 300,
-            "max": 8000,
-            "step": 100,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
           "id": "fChaseDistance:Trigger",
           "text": "Follow distance (units)",
           "type": "slider",
@@ -906,42 +652,6 @@
             "min": 0,
             "max": 90,
             "step": 1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fMaxCameraDistance:Camera",
-          "text": "Overview: furthest (units)",
-          "type": "slider",
-          "help": "The overview never stands further back than this, even for long shots. 700 units = about 10 m.",
-          "valueOptions": {
-            "min": 200,
-            "max": 3000,
-            "step": 50,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fOverviewDrift:Camera",
-          "text": "Overview drift (deg/s)",
-          "type": "slider",
-          "help": "Overview: how fast the camera drifts around the scene. 0 = completely still.",
-          "valueOptions": {
-            "min": 0,
-            "max": 15,
-            "step": 0.5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fShoulderDistance:Camera",
-          "text": "Over your shoulder: distance",
-          "type": "slider",
-          "help": "How far behind your head the camera sits (game units).",
-          "valueOptions": {
-            "min": 25,
-            "max": 200,
-            "step": 5,
             "sourceType": "ModSettingFloat"
           }
         }

@@ -26,7 +26,6 @@ namespace
 		int   killcamControls{ 1 };       // your controls: 0 = paused, 1 = keep moving, 2 = keep moving during realtime VATS
 		int   startOn{ 0 };               // 0 = when someone dies, 1 = on the killing shot (predicted when you fire)
 		float predictMargin{ 90.0f };     // killing shot: only if this percent of your recent damage already kills
-		bool  followProjectile{ false };  // killing shot: the camera chases the real projectile until it hits
 		float chaseDistance{ 60.0f };     // how far behind the projectile (game units)
 		bool  guns{ true };
 		bool  melee{ true };
@@ -37,38 +36,19 @@ namespace
 		bool  inPowerArmor{ true };
 
 		// ---- the camera
-		int   style{ 0 };                 // 0 = mix, 1 = always circle, 2 = overview, 3 = death close-up, 4 = random, 5 = over your shoulder
-		bool  randBullet{ true };         // Random picks from these
-		bool  randCircle{ true };
-		bool  randOverview{ true };
-		bool  randCloseUp{ true };
-		bool  randShoulder{ true };
+		bool  bulletFlight{ true };       // fly with the bullet, then circle; off: circle only
 		float cameraDistance{ 100.0f };   // percent: how far the moving shots stand back
-		float maxCameraDistance{ 1400.0f };  // the overview never stands further back than this (game units)
-		float shoulderDistance{ 60.0f };  // over your shoulder: how far behind your head
 		int   shake{ 0 };                 // 0 off, 1 handheld, 2 idle sway, 3 impact, 4 handheld + impact
 		float shakeStrength{ 1.0f };
 		int   vatsThirdPerson{ 0 };       // third person during VATS: 0 off, 1 realtime VATS, 2 Fallout's VATS, 3 both
 		int   realtimeKillcam{ 0 };       // during realtime VATS: 0 full killcam, 1 quick, 2 last enemy only
-		float quickDuration{ 1.2f };
-		float overviewDrift{ 3.0f };      // overview: degrees per second the camera drifts
-		int   fireReplay{ 2 };  // 0 off, 1 recorded or native only, 2 allow procedural recoil
 		bool  showPlayer{ true };         // first person: show your character during the killcam (switch to third person and back)
-		float duration{ 2.6f };           // real seconds
 		float slowMotion{ 8.0f };         // game speed during the killcam, percent
-		float flightSpeed{ 1.0f };        // game speed while a real bullet is in the air (killing shot), percent
 		float circleSpeed{ 20.0f };       // degrees per second
 		float tilt{ 6.0f };               // degrees
 		float bulletSpin{ 35.0f };        // degrees of roll as the camera leaves the muzzle
 		bool  focusWound{ true };         // frame the body part that was hit (headshots frame the head)
 		bool  avoidWalls{ true };         // moving shots slide in front of walls and ceilings instead of going through
-		bool  mounted{ false };           // fix the camera to a wall or ceiling near the victim when there is one
-		int   mountSurfaces{ 0 };         // 0 = wall or ceiling, 1 = walls only, 2 = ceilings only
-		float mountRange{ 900.0f };       // how far from the victim a wall or ceiling may be (game units)
-		float specialChance{ 50.0f };     // how often the wall/ceiling or witness camera is used when possible
-		bool  witness{ false };           // film the kill from a nearby NPC who can see it
-		int   witnessView{ 0 };           // 0 = over their shoulder (tilted), 1 = through their eyes
-		float witnessRange{ 2500.0f };    // how far from the victim the NPC may be (game units)
 		bool  widescreen{ false };        // black bars during killcams, and every HUD element and overlay hidden
 		int   barShape{ 0 };              // 0 = 2.39:1, 1 = 2.00:1, 2 = 1.85:1, 3 = custom height
 		float barSize{ 10.0f };           // custom: each bar's height, percent of the screen height
@@ -76,14 +56,9 @@ namespace
 		float barSlideTime{ 0.4f };       // seconds
 		bool  holdSlow{ true };           // hold a button during a killcam: slower still, and the shot lasts longer
 		int   holdButton{ 0 };            // 0 = Jump, 1 = Aim, 2 = Sprint, 3 = Sneak, 4 = Ready/holster weapon
-		float holdSlowPercent{ 30.0f };   // held: this percent of the killcam's speed
-		float holdMaxStretch{ 3.0f };     // a killcam never lasts more than this many times its length
 		bool  fullDeath{ true };          // after the shot: keep watching until the death animation has played out
 		float deathSpeed{ 40.0f };        // game speed (percent) while it plays out
-		float deathMin{ 1.5f };           // game seconds after death it's watched at least
-		float deathMax{ 4.0f };           // and at most (also never more than 6 real seconds)
-		int   returnStyle{ 1 };           // the end: 0 cut straight back, 1 glide back to your view
-		float returnTime{ 0.5f };         // seconds the glide takes
+		float deathWatchMax{ 8.0f };      // and never longer than this (real seconds)
 		bool  showCamera{ false };        // after each killcam: a HUD message naming the camera and its timing
 		int   vatsSmooth{ 0 };            // smooth the third person camera in realtime VATS: 0 off, 1 light, 2 medium, 3 heavy
 		int   fovStyle{ 1 };              // field of view moves: 0 off, 1 subtle, 2 normal, 3 strong
@@ -92,6 +67,14 @@ namespace
 	};
 
 	Config g_cfg;
+
+	// fixed timing: the rest follows the bullet and the death animation
+	constexpr float kShotSeconds = 2.2f;
+	constexpr float kQuickSeconds = 1.2f;
+	constexpr float kFlightSeconds = 1.5f;  // a real bullet's flight on screen
+	constexpr float kReturnSeconds = 0.5f;
+	constexpr float kHoldRate = 0.3f;
+	constexpr float kHoldStretch = 3.0f;
 
 	std::string Trim(std::string a_s)
 	{
@@ -162,7 +145,6 @@ namespace
 					g_cfg.startOn = std::clamp(std::stoi(val), 0, 1);
 				}
 				F("fPredictMargin", g_cfg.predictMargin);
-				B("bFollowProjectile", g_cfg.followProjectile);
 				F("fChaseDistance", g_cfg.chaseDistance);
 				B("bGuns", g_cfg.guns);
 				B("bMelee", g_cfg.melee);
@@ -171,21 +153,9 @@ namespace
 				B("bInSlowMotion", g_cfg.inSlowMotion);
 				B("bInRealtimeVATS", g_cfg.inRealtimeVATS);
 				B("bInPowerArmor", g_cfg.inPowerArmor);
-				if (key == "iStyle") {
-					g_cfg.style = std::clamp(std::stoi(val), 0, 5);
-				}
-				F("fDuration", g_cfg.duration);
 				F("fSlowMotion", g_cfg.slowMotion);
-				F("fFlightSpeed", g_cfg.flightSpeed);
 				F("fCircleSpeed", g_cfg.circleSpeed);
-				B("bRandomBullet", g_cfg.randBullet);
-				B("bRandomCircle", g_cfg.randCircle);
-				B("bRandomOverview", g_cfg.randOverview);
-				B("bRandomCloseUp", g_cfg.randCloseUp);
-				B("bRandomShoulder", g_cfg.randShoulder);
 				F("fCameraDistance", g_cfg.cameraDistance);
-				F("fMaxCameraDistance", g_cfg.maxCameraDistance);
-				F("fShoulderDistance", g_cfg.shoulderDistance);
 				if (key == "iShake") {
 					g_cfg.shake = std::clamp(std::stoi(val), 0, 4);
 				}
@@ -196,10 +166,7 @@ namespace
 				if (key == "iRealtimeKillcam") {
 					g_cfg.realtimeKillcam = std::clamp(std::stoi(val), 0, 2);
 				}
-				F("fQuickDuration", g_cfg.quickDuration);
-				F("fOverviewDrift", g_cfg.overviewDrift);
 				B("bShowPlayer", g_cfg.showPlayer);
-				if (key == "iFireReplay") g_cfg.fireReplay = std::clamp(std::stoi(val), 0, 2);
 				F("fTilt", g_cfg.tilt);
 				F("fBulletSpin", g_cfg.bulletSpin);
 				B("bHideHUD", g_cfg.hideHUD);
@@ -207,16 +174,10 @@ namespace
 				if (key == "iHoldButton") {
 					g_cfg.holdButton = std::clamp(std::stoi(val), 0, 4);
 				}
-				F("fHoldSlowPercent", g_cfg.holdSlowPercent);
-				F("fHoldMaxStretch", g_cfg.holdMaxStretch);
 				B("bFullDeath", g_cfg.fullDeath);
 				F("fDeathSpeed", g_cfg.deathSpeed);
-				F("fDeathMin", g_cfg.deathMin);
-				F("fDeathMax", g_cfg.deathMax);
-				if (key == "iReturnStyle") {
-					g_cfg.returnStyle = std::clamp(std::stoi(val), 0, 1);
-				}
-				F("fReturnTime", g_cfg.returnTime);
+				F("fDeathWatchMax", g_cfg.deathWatchMax);
+				B("bBulletFlight", g_cfg.bulletFlight);
 				if (key == "iVatsSmooth") {
 					g_cfg.vatsSmooth = std::clamp(std::stoi(val), 0, 3);
 				}
@@ -234,17 +195,6 @@ namespace
 				F("fBarSlideTime", g_cfg.barSlideTime);
 				B("bAvoidWalls", g_cfg.avoidWalls);
 				B("bFocusWound", g_cfg.focusWound);
-				B("bMountedCamera", g_cfg.mounted);
-				if (key == "iMountSurfaces") {
-					g_cfg.mountSurfaces = std::clamp(std::stoi(val), 0, 2);
-				}
-				F("fMountRange", g_cfg.mountRange);
-				B("bWitnessCamera", g_cfg.witness);
-				F("fSpecialChance", g_cfg.specialChance);
-				if (key == "iWitnessView") {
-					g_cfg.witnessView = std::clamp(std::stoi(val), 0, 1);
-				}
-				F("fWitnessRange", g_cfg.witnessRange);
 				B("bHideOverlays", g_cfg.hideOverlays);
 			} catch (...) {
 				REX::WARN("settings: can't read '{}' (value '{}'), kept the default", key, val);
@@ -268,26 +218,13 @@ namespace
 		g_cfg.cooldown = std::clamp(g_cfg.cooldown, 0.0f, 600.0f);
 		g_cfg.minDistance = std::clamp(g_cfg.minDistance, 0.0f, 50000.0f);
 		g_cfg.maxDistance = std::clamp(g_cfg.maxDistance, g_cfg.minDistance, 100000.0f);
-		g_cfg.duration = std::clamp(g_cfg.duration, 0.8f, 8.0f);
 		g_cfg.slowMotion = std::clamp(g_cfg.slowMotion, 2.0f, 100.0f);
-		g_cfg.flightSpeed = std::clamp(g_cfg.flightSpeed, 0.2f, 100.0f);
 		g_cfg.circleSpeed = std::clamp(g_cfg.circleSpeed, 0.0f, 120.0f);
-		g_cfg.overviewDrift = std::clamp(g_cfg.overviewDrift, 0.0f, 30.0f);
-		g_cfg.mountRange = std::clamp(g_cfg.mountRange, 200.0f, 3000.0f);
-		g_cfg.witnessRange = std::clamp(g_cfg.witnessRange, 300.0f, 8000.0f);
 		g_cfg.barSize = std::clamp(g_cfg.barSize, 0.0f, 30.0f);
 		g_cfg.cameraDistance = std::clamp(g_cfg.cameraDistance, 30.0f, 200.0f);
-		g_cfg.maxCameraDistance = std::clamp(g_cfg.maxCameraDistance, 200.0f, 3000.0f);
-		g_cfg.shoulderDistance = std::clamp(g_cfg.shoulderDistance, 25.0f, 200.0f);
 		g_cfg.shakeStrength = std::clamp(g_cfg.shakeStrength, 0.0f, 3.0f);
-		g_cfg.quickDuration = std::clamp(g_cfg.quickDuration, 0.5f, 3.0f);
-		g_cfg.holdSlowPercent = std::clamp(g_cfg.holdSlowPercent, 5.0f, 100.0f);
-		g_cfg.holdMaxStretch = std::clamp(g_cfg.holdMaxStretch, 1.0f, 5.0f);
-		g_cfg.specialChance = std::clamp(g_cfg.specialChance, 0.0f, 100.0f);
 		g_cfg.deathSpeed = std::clamp(g_cfg.deathSpeed, 5.0f, 100.0f);
-		g_cfg.deathMin = std::clamp(g_cfg.deathMin, 0.0f, 6.0f);
-		g_cfg.deathMax = std::clamp(g_cfg.deathMax, g_cfg.deathMin, 8.0f);
-		g_cfg.returnTime = std::clamp(g_cfg.returnTime, 0.1f, 2.0f);
+		g_cfg.deathWatchMax = std::clamp(g_cfg.deathWatchMax, 2.0f, 20.0f);
 		g_cfg.barSlideTime = std::clamp(g_cfg.barSlideTime, 0.05f, 2.0f);
 		g_cfg.tilt = std::clamp(g_cfg.tilt, 0.0f, 30.0f);
 		g_cfg.bulletSpin = std::clamp(g_cfg.bulletSpin, 0.0f, 180.0f);
@@ -299,8 +236,6 @@ namespace
 		ReadIni("Data/MCM/Config/ExitWound/settings.ini");
 		ReadIni("Data/MCM/Settings/ExitWound.ini");
 		ValidateConfig();
-		(void)0;
-		(void)0;
 	}
 
 	long long NowMs()

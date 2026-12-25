@@ -2,11 +2,8 @@
 // EXIT WOUND - Killcam choreography: where the camera is and where it looks, at any moment of a shot.
 // Pure C++ (no Fallout code), unit-tested in tests/test_shot.cpp.
 //
-// The kill has already happened when a killcam starts (Fallout tells us about a death after the hit).
-// With the world slowed right down, the camera retraces the shot: it leaves your muzzle, flies the
-// bullet's path, pulls up beside the victim and circles them while they go down. Melee and close kills
-// skip the flight and only circle. The overview doesn't follow anything: a wide shot from the side and
-// above with you and the victim both in frame, drifting slowly while the kill plays out.
+// One camera: it flies the bullet's path (or rides behind the real projectile), then circles the victim.
+// Melee, close kills and Bullet flight off only circle.
 
 #include "KMath.h"
 
@@ -16,11 +13,6 @@ namespace kc
 	{
 		kBullet = 0,  // fly the bullet's path, then circle the victim
 		kOrbit = 1,   // circle the victim only
-		kOverview = 2,  // wide shot of you and the victim, drifting slowly
-		kMounted = 3,   // fixed on a wall or ceiling near the victim, turning to watch them (security camera)
-		kWitness = 4,   // from a nearby NPC: over their shoulder (tilted) or through their eyes
-		kCloseUp = 5,   // close and low in front of the victim, pushing in on the death animation
-		kShoulder = 6,  // over your own shoulder: you in the foreground, the victim beyond
 		kFollow = 7,    // chasing the real projectile (start on the killing shot), then circling the victim
 	};
 
@@ -39,11 +31,8 @@ namespace kc
 		float dutch{ 0.10f };      // camera tilt while circling (radians)
 		float spin{ 0.6f };        // bullet roll at the muzzle (radians), fades out during the flight
 		float distScale{ 1.0f };   // camera distance setting (1 = normal), applied to every moving shot
-		float maxDist{ 2200.0f };  // the overview never stands further back than this
-		float shoulderBack{ 48.0f };  // witness / over-the-shoulder: how far behind the head
-		float frameBias{ 0.5f };   // overview: where between you (0) and the victim (1) the shot is centred
-		V3    anchor;              // witness: the NPC's head, kept up to date by the plugin as they move
-		bool  witnessEyes{ false };  // witness: through their eyes instead of over their shoulder
+		float shoulderBack{ 48.0f };  // follow: how far behind the projectile
+		V3    anchor;              // follow: the projectile, updated every frame
 		float minDist{ 0.0f };     // the camera never comes closer than this to what it films (0: no limit), so it can't end up inside the body
 	};
 
@@ -95,62 +84,6 @@ namespace kc
 		p.orbitSign = a_sign;
 	}
 
-	// How far back the overview stands for a given distance between you and the victim: far enough that
-	// both fit in the picture (Fallout's view is about 70-90 degrees wide), never closer than a room.
-	inline float OverviewDistance(float a_span) { return std::clamp(a_span * 1.15f, 260.0f, 2200.0f); }
-
-	// Overview: a_side +1 = from the shot's right, -1 = left. a_distMul / a_heightMul shrink the shot
-	// (indoors there may be no room for the full one: the plugin tries smaller ones until one is clear).
-	// a_drift: radians per second the camera turns around the centre of the shot.
-	inline void PlanOverview(ShotPlan& p, float a_side, float a_distMul, float a_heightMul, float a_drift)
-	{
-		p.style = Style::kOverview;
-		p.travel = 0.0f;
-		const V3    flat = Norm({ p.aim.x - p.eye.x, p.aim.y - p.eye.y, 0.0f });
-		const V3    right{ flat.y, -flat.x, 0.0f };
-		const float span = Len2D(p.aim - p.eye);
-		// long shots: centre nearer the victim (you may end up at the edge of the picture or out of it)
-		p.frameBias = span > 1500.0f ? 0.7f : 0.5f;
-		const float d = std::min(OverviewDistance(span) * p.distScale, p.maxDist) * a_distMul;
-		// from the side, a little back toward you, and above
-		p.rel = right * (a_side * d) - flat * (0.2f * d) + V3{ 0, 0, a_heightMul * d };
-		p.orbitSign = a_side;
-		p.orbitSpeed = a_drift;
-		p.dutch = 0.0f;
-	}
-
-	inline V3 OverviewCentre(const ShotPlan& p, const V3& a_aimNow) { return Lerp(p.eye, a_aimNow, p.frameBias); }
-
-	// Witness: a_head is the NPC's head; a_side +1 = over their right shoulder, -1 = left.
-	inline void PlanWitness(ShotPlan& p, const V3& a_head, float a_side, bool a_eyes)
-	{
-		p.style = Style::kWitness;
-		p.travel = 0.0f;
-		p.anchor = a_head;
-		p.orbitSign = a_side;
-		p.witnessEyes = a_eyes;
-	}
-
-	// Death close-up: a_heading is where the camera starts around the victim (radians, like yaw); close,
-	// a little below the focus point looking up, drifting slowly and pushing in while they die.
-	inline void PlanCloseUp(ShotPlan& p, float a_heading, float a_sign, float a_drift)
-	{
-		p.style = Style::kCloseUp;
-		p.travel = 0.0f;
-		const float r = std::clamp(p.radius * 1.7f, 55.0f, 260.0f) * p.distScale;
-		p.rel = V3{ std::sin(a_heading), std::cos(a_heading), 0.0f } * r + V3{ 0, 0, -0.3f * std::min(p.radius, 60.0f) };
-		p.orbitSign = a_sign;
-		p.orbitSpeed = a_drift;
-	}
-
-	// Over your shoulder: like the witness camera, from your own head (kept up to date as you move).
-	inline void PlanShoulder(ShotPlan& p, const V3& a_head, float a_side, float a_back)
-	{
-		PlanWitness(p, a_head, a_side, false);
-		p.style = Style::kShoulder;
-		p.shoulderBack = a_back;
-	}
-
 	// Follow the projectile: the plugin keeps anchor (the projectile) and dir (its flight direction) up to
 	// date every frame; the camera rides a_chase units behind it, a little above, rolling like the bullet.
 	inline void PlanFollow(ShotPlan& p, const V3& a_projectile, const V3& a_dir, float a_chase, float a_side)
@@ -175,15 +108,6 @@ namespace kc
 		}
 	}
 
-	// Mounted: the camera is fixed at a_camPos (found on a wall or ceiling by the plugin) and only turns.
-	inline void PlanMounted(ShotPlan& p, const V3& a_camPos)
-	{
-		p.style = Style::kMounted;
-		p.travel = 0.0f;
-		p.rel = a_camPos - p.aim;  // fixed in the world: measured from where the victim was at the start
-		p.dutch = 0.0f;
-	}
-
 	// The camera at real time a_t (seconds since the killcam started). a_aimNow: the victim's centre now
 	// (they move: falling, ragdolling), smoothed by the plugin.
 	inline Pose Evaluate(const ShotPlan& p, const V3& a_aimNow, float a_t)
@@ -202,54 +126,10 @@ namespace kc
 			out.ang.roll = p.spin * p.orbitSign * (1.0f - e) + p.dutch * p.orbitSign * Smooth(u);
 			return out;
 		}
-		if (p.style == Style::kWitness || p.style == Style::kShoulder) {
-			const V3 fwd = Norm({ a_aimNow.x - p.anchor.x, a_aimNow.y - p.anchor.y, 0.0f });
-			const V3 right{ fwd.y, -fwd.x, 0.0f };
-			if (p.witnessEyes) {
-				out.pos = p.anchor + fwd * 10.0f;  // just in front of their face
-				out.ang = LookAt(out.pos, a_aimNow);
-				out.ang.roll = 0.5f * p.dutch * p.orbitSign;
-			} else {
-				// behind and beside their head, easing a little closer as the kill plays out
-				const float k = Smooth(a_t / std::max(0.001f, p.duration));
-				const float back = p.shoulderBack * (1.0f - 0.2f * k);
-				out.pos = p.anchor - fwd * back + right * (p.orbitSign * 26.0f) + V3{ 0, 0, 8.0f };
-				out.ang = LookAt(out.pos, a_aimNow);
-				out.ang.roll = p.dutch * p.orbitSign;  // the angled view
-			}
-			return out;
-		}
 		if (p.style == Style::kFollow) {
 			out.pos = p.anchor - p.dir * p.shoulderBack + V3{ 0, 0, 0.12f * p.shoulderBack };
 			out.ang = DirToAngles(p.dir);
 			out.ang.roll = p.spin * p.orbitSign * std::exp(-1.5f * a_t) + p.dutch * p.orbitSign * (1.0f - std::exp(-1.5f * a_t));
-			return out;
-		}
-		if (p.style == Style::kCloseUp) {
-			const float k = Clamp01(a_t / std::max(0.001f, p.duration));
-			const float push = 1.0f - 0.3f * Smooth(k);
-			out.pos = a_aimNow + KeepOutside(RotateZ(p.rel, p.orbitSign * p.orbitSpeed * a_t) * push, p.minDist);
-			out.ang = LookAt(out.pos, a_aimNow);
-			out.ang.roll = p.dutch * p.orbitSign;
-			return out;
-		}
-		if (p.style == Style::kMounted) {
-			out.pos = p.aim + p.rel;
-			out.ang = LookAt(out.pos, a_aimNow);
-			out.ang.pitch = std::clamp(out.ang.pitch, -1.45f, 1.45f);  // never straight up or down
-			out.ang.roll = 0.0f;
-			return out;
-		}
-		if (p.style == Style::kOverview) {
-			// stands still apart from a slow drift and a slight push in; keeps the victim's fall in the picture
-			const float k = Clamp01(a_t / std::max(0.001f, p.duration));
-			const V3    centre = OverviewCentre(p, a_aimNow);
-			const float push = 1.0f - 0.06f * Smooth(k);
-			V3          rel = RotateZ(p.rel, p.orbitSign * p.orbitSpeed * a_t);
-			rel = rel * push;
-			out.pos = centre + rel;
-			out.ang = LookAt(out.pos, centre);
-			out.ang.roll = 0.0f;
 			return out;
 		}
 		// circling: turn the starting offset around the victim, easing in so it carries on from the flight,
@@ -267,12 +147,8 @@ namespace kc
 		return out;
 	}
 
-	// What the camera looks at (and moves toward when a wall is in the way): the victim, or for the
-	// overview, the centre of the shot.
-	inline V3 LookTarget(const ShotPlan& p, const V3& a_aimNow)
-	{
-		return p.style == Style::kOverview ? OverviewCentre(p, a_aimNow) : a_aimNow;
-	}
+	// What the camera looks at (and moves toward when a wall is in the way).
+	inline V3 LookTarget(const ShotPlan&, const V3& a_aimNow) { return a_aimNow; }
 
 	// Is the camera still flying the bullet's path? (Nothing to fix there: the bullet got through.)
 	inline bool InFlight(const ShotPlan& p, float a_t) { return p.style == Style::kBullet && a_t < p.travel; }
@@ -323,11 +199,11 @@ namespace kc
 	inline Pose KeepAboveFloor(const ShotPlan& p, const Pose& a_pose, const V3& a_target, float a_minZ, bool a_inFlight)
 	{
 		Pose out = a_pose;
-		if (p.style == Style::kMounted || !std::isfinite(a_minZ) || !(out.pos.z < a_minZ)) {
+		if (!std::isfinite(a_minZ) || !(out.pos.z < a_minZ)) {
 			return out;
 		}
 		out.pos.z = a_minZ;
-		if (!a_inFlight && p.style != Style::kFollow && !(p.style == Style::kWitness && p.witnessEyes)) {
+		if (!a_inFlight && p.style != Style::kFollow) {
 			const Angles look = LookAt(out.pos, a_target);
 			out.ang.yaw = look.yaw;
 			out.ang.pitch = look.pitch;
@@ -403,13 +279,7 @@ namespace kc
 	}
 
 	// Field of view during the killcam, in degrees added to the game's (negative: zoomed in), at shot time
-	// a_t. Each style has its own move, all easing in so nothing pops:
-	//   bullet flight: wide while flying (speed), a punch in as it arrives, settling a little tight
-	//   following the projectile: wide while chasing, then the same arrival punch
-	//   circling: a slow push in; death close-up: tight (long lens), pushing in further
-	//   wall/ceiling camera: a security camera zooming in on the kill
-	//   overview: a slow push; over your shoulder: a little tight; witness: wide through their eyes,
-	//   a little tight over their shoulder
+	// a_t: wide in flight with a punch in at arrival, a slow push in while circling.
 	// a_strength: 0 off, 1 normal. Always within -25..+25 degrees.
 	inline float FovOffset(const ShotPlan& p, float a_t, float a_strength)
 	{
@@ -439,21 +309,6 @@ namespace kc
 			break;
 		case Style::kOrbit:
 			f = -6.0f * k;
-			break;
-		case Style::kCloseUp:
-			f = -10.0f - 6.0f * k;
-			break;
-		case Style::kMounted:
-			f = -4.0f - 12.0f * k;
-			break;
-		case Style::kOverview:
-			f = -5.0f * k;
-			break;
-		case Style::kShoulder:
-			f = -5.0f;
-			break;
-		case Style::kWitness:
-			f = p.witnessEyes ? 8.0f : -5.0f;
 			break;
 		}
 		// the first 0.12 s ease in from the game's own view (except the flight, which has its own)

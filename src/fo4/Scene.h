@@ -104,6 +104,37 @@ namespace
 			return true;
 		}
 
+		// The equipped gun's bullet speed as loaded now (weapon mods, ammo and ballistics mods included):
+		// game units per second, 0 = hits at once. The live projectile overrides this once it exists.
+		float EquippedBulletSpeed(RE::PlayerCharacter* a_player)
+		{
+			if (!a_player) {
+				return 0.0f;
+			}
+			RE::BGSObjectInstance inst{ nullptr, nullptr };
+			a_player->GetEquippedItem(&inst, RE::BGSEquipIndex{ 0 });
+			auto weap = inst.object ? inst.object->As<RE::TESObjectWEAP>() : nullptr;
+			if (!weap || !weap->IsGunWeapon()) {
+				return 0.0f;
+			}
+			auto idata = static_cast<const RE::TESObjectWEAP::InstanceData*>(inst.instanceData.get());
+			const RE::BGSProjectile* proj = nullptr;
+			if (idata && idata->rangedData && idata->rangedData->overrideProjectile) {
+				proj = idata->rangedData->overrideProjectile;
+			} else if (weap->weaponData.rangedData && weap->weaponData.rangedData->overrideProjectile) {
+				proj = weap->weaponData.rangedData->overrideProjectile;
+			} else if (const RE::TESAmmo* ammo = idata && idata->ammo ? idata->ammo : weap->weaponData.ammo) {
+				proj = ammo->data.projectile;
+			}
+			if (!proj) {
+				return 0.0f;
+			}
+			const std::uint32_t type = proj->data.flags >> 16;  // 1 missile, 2 lobber, 4 beam, 8 flame, 0x10 cone, 0x40 arrow
+			const bool          hitscan = (proj->data.flags & 1) != 0;
+			const bool          flies = (type == 1 || type == 2 || type == 0x40) && !hitscan;
+			return flies && std::isfinite(proj->data.speed) && proj->data.speed > 100.0f ? proj->data.speed : 0.0f;
+		}
+
 		// The projectile you just fired: a projectile reference near you, fired by you, that has only just
 		// started moving (the freshest one). Nothing found: nullptr (some weapons hit instantly).
 		RE::NiPointer<RE::TESObjectREFR> FreshProjectile(RE::PlayerCharacter* a_player)

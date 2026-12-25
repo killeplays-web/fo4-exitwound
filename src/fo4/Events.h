@@ -235,7 +235,7 @@ namespace
 			if (RandomPercent() >= chance) {
 				return;
 			}
-			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr, h.gun, h.ms);
+			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr);
 		}
 
 		// ---- start on the killing shot (iStartOn 1), every frame (main thread)
@@ -271,27 +271,7 @@ namespace
 			if (!weap || !weap->IsGunWeapon()) {
 				return;
 			}
-			// what it fires: a flying bullet (Weapons of Fate and other ballistics mods: missile type, with a speed)
-			// or one that hits at once (vanilla and Spitfire beams, hitscan)
-			float bulletSpeed = 0.0f;  // 0: hits at once
-			{
-				auto idata = static_cast<const RE::TESObjectWEAP::InstanceData*>(inst.instanceData.get());
-				const RE::BGSProjectile* proj = nullptr;
-				if (idata && idata->rangedData && idata->rangedData->overrideProjectile) {
-					proj = idata->rangedData->overrideProjectile;
-				} else if (weap->weaponData.rangedData && weap->weaponData.rangedData->overrideProjectile) {
-					proj = weap->weaponData.rangedData->overrideProjectile;
-				} else if (const RE::TESAmmo* ammo = idata && idata->ammo ? idata->ammo : weap->weaponData.ammo) {
-					proj = ammo->data.projectile;
-				}
-				if (proj) {
-					const std::uint32_t type = proj->data.flags >> 16;  // 1 missile, 2 lobber, 4 beam, 8 flame, 0x10 cone, 0x40 arrow
-					const bool          hitscan = (proj->data.flags & 1) != 0;
-					if ((type == 1 || type == 2 || type == 0x40) && !hitscan && std::isfinite(proj->data.speed) && proj->data.speed > 100.0f) {
-						bulletSpeed = proj->data.speed;
-					}
-				}
-			}
+			const float bulletSpeed = Scene::EquippedBulletSpeed(player);
 			float damage = 0.0f;
 			{
 				std::scoped_lock lock(g_lock);
@@ -363,24 +343,19 @@ namespace
 				Killcam::g_run.awaitDeath = true;
 				Killcam::g_awaitHitMs = 0;
 				Killcam::g_awaitVictim = best->GetFormID();
-				// a flying bullet takes a while to get there, more so in slow motion: wait for it, and let the
-				// bullet flight take as long as the real bullet does (within the killcam)
+				auto& run = Killcam::g_run;
+				// a flying bullet takes a while to get there: wait for it (the live projectile refines this)
 				if (bulletSpeed > 0.0f) {
-					auto& run = Killcam::g_run;
 					run.arrivalGame = bestAlong / bulletSpeed;
-					// (in the air the game runs at the flight speed)
-					const float slow = std::max(0.002f, std::min(g_cfg.slowMotion, g_cfg.flightSpeed) / 100.0f);
+					run.flightEnd = run.plan.style == kc::Style::kBullet ? kFlightSeconds : 0.5f;
 					if (run.plan.style == kc::Style::kBullet) {
-						run.plan.travel = std::clamp(run.arrivalGame / slow, run.plan.travel, 4.0f);
-						run.plan.duration = std::max(run.plan.duration, run.plan.travel + 0.6f * g_cfg.duration);  // and still a full shot after
+						run.plan.travel = kFlightSeconds;
+						run.plan.duration = std::max(run.plan.duration, run.plan.travel + 0.6f * kShotSeconds);
 						Killcam::SyncPose();
 					}
-					
 				}
-				if (g_cfg.followProjectile) {
-					Killcam::g_run.seekProjectile = true;  // found within a few frames, or the bullet flight stays
-					Killcam::g_run.seekUntilMs = NowMs() + 400;
-				}
+				run.seekProjectile = true;  // found within a few frames, or the estimate above stays
+				run.seekUntilMs = NowMs() + 400;
 			}
 		}
 
@@ -393,6 +368,10 @@ namespace
 				const auto victim = a_event.actorDying;
 				if (!player || !victim || a_event.actorKiller.get() != player || victim.get() == player || !victim->IsActor()) {
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				// the second event (dead) means the dying is over: the settle check can end sooner
+				if (a_event.dead && victim->GetFormID() == Killcam::g_sceneVictim.load()) {
+					Killcam::g_sceneDead = true;
 				}
 				// Fallout sends this when someone starts dying and again when they're dead (in slow motion that can
 				// be many seconds later): one decision per death, whichever comes first

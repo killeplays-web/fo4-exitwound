@@ -2,6 +2,7 @@
 //
 // Layout: src/core/ holds the camera maths (no Fallout code, unit-tested in tests/).
 // src/fo4/ holds the Fallout side, one part per file, included here in order:
+//   Timing   (core) bullet flight speed and death animation detection
 //   Config   settings from the MCM ini files
 //   Compat   other mods it knows about (VATS Unchained, True Third Person)
 //   Scene    the victim's body, line of sight, "is the fight over", hiding the HUD, pausing your controls
@@ -10,12 +11,12 @@
 //   Killcam  the free camera hooks, slow motion, starting and always cleanly ending a killcam
 //   Events   noticing your kills and deciding which ones get a killcam
 
+#include "core/Timing.h"
 #include "fo4/Config.h"
 #include "fo4/Compat.h"
 #include "fo4/Scene.h"
 #include "fo4/Bars.h"
 #include "fo4/SlowHold.h"
-#include "fo4/FireReplay.h"
 #include "fo4/Killcam.h"
 #include "fo4/Events.h"
 
@@ -29,7 +30,7 @@ namespace
 		{
 			if (!a_event.opening && (a_event.menuName == "PauseMenu"sv || a_event.menuName == "MainMenu"sv)) {
 				if (auto task = F4SE::GetTaskInterface()) {
-					task->AddTask([]() { FireReplay::clear(); SlowHold::Reset(); LoadConfig(); VU::Reload(); TTP::Find(); });
+					task->AddTask([]() { SlowHold::Reset(); LoadConfig(); VU::Reload(); TTP::Find(); });
 				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
@@ -74,7 +75,6 @@ namespace
 			Killcam::g_cooldownUntil = 0;
 			Killcam::Ragdoll::g_rd = {};
 			Kills::Reset();
-			FireReplay::clear();
 			Bars::Reset();
 			SlowHold::Reset();
 			break;
@@ -83,7 +83,6 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
-			FireReplay::clear();
 			SlowHold::Reset();
 			if (auto task = F4SE::GetTaskInterface()) {
 				task->AddTask([]() {

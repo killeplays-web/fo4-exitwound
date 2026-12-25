@@ -5,7 +5,7 @@
 #include "../src/core/Shot.h"
 #include "../src/core/KeepFields.h"
 
-#include "../src/core/FireReplay.h"
+#include "../src/core/Timing.h"
 #include "../src/core/VatsCompat.h"
 #include <limits>
 #include <string>
@@ -13,8 +13,6 @@
 #include <cstdio>
 
 using namespace kc;
-
-static float Deg2Rad(float a_d) { return a_d * kPi / 180.0f; }
 
 static int g_failures = 0;
 
@@ -81,15 +79,6 @@ static void TestClearance()
 	}
 	Check(true, "orbit: never closer to the body than minDist");
 
-	ShotPlan q = p;
-	PlanCloseUp(q, 0.0f, 1.0f, 0.1f);
-	q.minDist = 120.0f;
-	bool ok = true;
-	for (float t = 0.0f; t <= 3.0f; t += 0.25f) {
-		ok = ok && Len(Evaluate(q, q.aim, t).pos - q.aim) >= q.minDist - 0.01f;
-	}
-	Check(ok, "close-up: its push-in stops at minDist");
-
 	ShotPlan n = p;
 	n.minDist = 0.0f;
 	PlanOrbit(n, 0.0f, 1.0f);
@@ -104,7 +93,7 @@ static void TestClearance()
 	// floor
 	ShotPlan f = p;
 	f.minDist = 0.0f;
-	PlanCloseUp(f, 0.0f, 1.0f, 0.1f);
+	PlanOrbit(f, 0.0f, 1.0f);
 	Pose low = Evaluate(f, f.aim, 1.0f);
 	low.pos.z = 5.0f;  // under the floor
 	const Pose lifted = KeepAboveFloor(f, low, f.aim, 0.0f + kFloorClearance, false);
@@ -114,10 +103,6 @@ static void TestClearance()
 	Near(lifted.ang.pitch, want.pitch, 1e-4, "floor: still looking at the victim");
 	const Pose same = KeepAboveFloor(f, Evaluate(f, f.aim, 1.0f), f.aim, -100.0f, false);
 	Check(NearV(same.pos, Evaluate(f, f.aim, 1.0f).pos, 1e-4f), "floor: a camera above the floor is left alone");
-	ShotPlan m = f;
-	PlanMounted(m, { 100, 0, 5 });
-	Check(KeepAboveFloor(m, Evaluate(m, m.aim, 0.0f), m.aim, 50.0f, false).pos.z == Evaluate(m, m.aim, 0.0f).pos.z, "floor: the wall camera is not moved");
-
 	// the floor height follows up fast, down slowly
 	float fl = 0.0f;
 	for (int i = 0; i < 6; ++i) fl = FloorFollow(fl, 10.0f, 1.0f / 60.0f);
@@ -162,44 +147,6 @@ int main()
 		Check(!interactive(0,true) && !interactive(2,false) && interactive(2,true), "Paused and VATS-only controls stay distinct");
 	}
 	{
-		using namespace kc::replay;
-		const Basis b{{1,0,0},{0,1,0},{0,0,1}};
-		const auto tilted = apply(b,AxisAngle({0,0,1},1.4f));
-		const auto recoil = apply(tilted,AxisAngle({1,0,0},.09f));
-		Quat q;
-		Check(delta(tilted,recoil,q) && std::fabs(q.x-std::sin(.045f))<1e-5f,
-			"replay extracts local rotation independently of stance");
-		Check(!delta(b,apply(b,AxisAngle({0,1,0},.45f)),q), "replay rejects large pose changes");
-		Bones frame;
-		frame.fill(tilted);
-		Clip clip;
-		clip.append(.01f,frame);
-		clip.append(.03f,frame);
-		clip.append(.06f,frame);
-		Check(!clip.ready(),"replay rejects a motionless clip");
-		frame[1]=recoil;
-		clip.append(.10f,frame);
-		clip.append(.15f,frame);
-		Check(clip.ready(),"replay accepts a recent captured arm motion");
-		Check(clip.sample(0)[1].w==1 && clip.sample(1)[1].w==1,"replay has exact neutral endpoints");
-		const auto mid=clip.sample(.50f);
-		Check(mid[1].x>0 && mid[1].x<.0451f && mid[0].w>.99999f,"replay interpolates only moving joints");
-		Check(apply(tilted,mid[1]).valid(),"replayed pose stays orthonormal");
-		frame[2].x.x=std::numeric_limits<float>::quiet_NaN();
-		clip.append(.19f,frame);
-		Check(!clip.ready(),"replay rejects corrupt bone data");
-		clip.clear();
-		Check(!clip.ready() && !clip.rejected && clip.count==0,"replay clears between scenes");
-		Check(recent(1500,1400,1200) && !recent(1500,1400,1450) &&
-		      !recent(1500,200,100) && !recent(1500,0,0),"replay rejects stale hits and later trigger presses");
-		Check(kick(0)==0 && kick(1)==0 && kick(.2f)>.07f && kick(.5f)<kick(.2f),"recoil is bounded and recovers");
-		for (float side : {-1.f,1.f}) {
-			auto view=camera({0,0,100},{0,1,0},side,.5f);
-			Check(Finite(view.pos) && view.pos.x*side>75 && Dot(AnglesToDir(view.ang),Norm(V3{0,23,87}-view.pos))>.999f,
-				"replay camera frames the upper body from either side");
-		}
-	}
-	{
 		// damped follow: a 40 degree target switch is mostly done in the follow time and fully done soon after,
 		// never overshooting
 		float cur = 0.0f, vel = 0.0f;
@@ -242,9 +189,6 @@ int main()
 		Check(kc::FovOffset(b, 0.3f, 0.0f) == 0.0f, "FOV moves off: no change");
 		Check(kc::FovOffset(b, 0.4f, 1.0f) > 5.0f, "FOV wide in flight");
 		Check(kc::FovOffset(b, 0.9f, 1.0f) < kc::FovOffset(b, 0.79f, 1.0f) - 5.0f, "FOV punches in at the arrival");
-		kc::ShotPlan m = b;
-		m.style = kc::Style::kMounted;
-		Check(kc::FovOffset(m, 0.0f, 1.0f) == 0.0f && kc::FovOffset(m, 2.6f, 1.0f) < -12.0f, "wall camera starts at your FOV and zooms in");
 	}
 	{
 		// the glide back: NLerp ends exactly at the target, goes the short way, stays normalized
@@ -396,107 +340,9 @@ int main()
 		Near(Standoff(1000.0f), 420.0, 1e-4, "standoff never further than 420");
 	}
 
-	// --- overview: you and the victim both in the picture, camera off to the side and above
-	{
-		// how far off the view's centre a point is (radians)
-		auto offCentre = [](const Pose& a_cam, const V3& a_point) {
-			const V3 view = AnglesToDir(a_cam.ang);
-			const V3 to = Norm(a_point - a_cam.pos);
-			return std::acos(std::clamp(Dot(view, to), -1.0f, 1.0f));
-		};
-		for (const float span : { 150.0f, 600.0f, 1400.0f }) {
-			ShotPlan p;
-			p.eye = { 0, 0, 120 };
-			p.aim = { 0, span, 90 };
-			p.duration = 2.6f;
-			PlanOverview(p, 1.0f, 1.0f, 0.45f, Deg2Rad(4.0f));
-			for (const float t : { 0.0f, 1.3f, 2.6f }) {
-				const Pose c = Evaluate(p, p.aim, t);
-				Check(offCentre(c, p.eye) < Deg2Rad(33.0f), "overview keeps you in the picture");
-				Check(offCentre(c, p.aim) < Deg2Rad(33.0f), "overview keeps the victim in the picture");
-				Check(c.pos.z > p.eye.z, "overview looks down from above");
-				Near(c.ang.roll, 0.0, 1e-6, "overview stays level");
-			}
-			Check(Evaluate(p, p.aim, 0.0f).pos.x > 0.0f, "side +1 stands on the shot's right");
-			// still: it only drifts a little over the whole killcam
-			const float moved = Len(Evaluate(p, p.aim, p.duration).pos - Evaluate(p, p.aim, 0.0f).pos);
-			Check(moved < 0.2f * OverviewDistance(span), "overview stays nearly still");
-		}
-		// a long shot is centred toward the victim
-		ShotPlan far;
-		far.eye = { 0, 0, 120 };
-		far.aim = { 0, 4000, 90 };
-		PlanOverview(far, -1.0f, 1.0f, 0.45f, 0.0f);
-		Check(OverviewCentre(far, far.aim).y > 2500.0f, "long shot: centred near the victim");
-		Check(Evaluate(far, far.aim, 0.0f).pos.x < 0.0f, "side -1 stands on the shot's left");
-		// smaller shot for tight spaces is closer
-		ShotPlan tight = far;
-		PlanOverview(tight, -1.0f, 0.4f, 0.2f, 0.0f);
-		Check(Len(tight.rel) < Len(far.rel), "tight overview is closer");
-	}
 
-	// --- mounted camera: stays where it was put, turns to watch the victim fall
-	{
-		ShotPlan p;
-		p.eye = { 0, 0, 120 };
-		p.aim = { 0, 600, 90 };
-		p.duration = 2.6f;
-		const V3 mount{ 250, 700, 330 };
-		PlanMounted(p, mount);
-		const V3   fallen = p.aim + V3{ 30, 20, -70 };
-		const Pose a = Evaluate(p, p.aim, 0.0f);
-		const Pose b = Evaluate(p, fallen, 2.0f);
-		Check(NearV(a.pos, mount, 1e-3f) && NearV(b.pos, mount, 1e-3f), "mounted camera doesn't move");
-		Near(b.ang.yaw, LookAt(mount, fallen).yaw, 1e-4, "mounted camera turns to the victim");
-		Check(b.ang.pitch > a.ang.pitch, "mounted camera tilts down as the victim falls");
-		ShotPlan top = p;
-		PlanMounted(top, p.aim + V3{ 0, 0, 300 });
-		Check(Evaluate(top, p.aim, 0.0f).ang.pitch <= 1.45f + 1e-5f, "ceiling camera never looks straight down");
-		Check(Finite(Evaluate(top, p.aim, 0.0f).pos), "ceiling camera pose is finite");
-	}
 
-	// --- witness: over the NPC's shoulder, tilted, looking at the victim; follows the NPC as they move
-	{
-		ShotPlan p;
-		p.aim = { 0, 800, 90 };
-		p.duration = 2.6f;
-		p.dutch = 0.1f;
-		const V3 head{ 300, 0, 120 };
-		PlanWitness(p, head, 1.0f, false);
-		const Pose s = Evaluate(p, p.aim, 0.0f);
-		const V3   toVictim = Norm(p.aim - head);
-		Check(Dot(s.pos - head, toVictim) < 0.0f, "over the shoulder: camera is behind the NPC");
-		Check(Len(s.pos - head) < 80.0f && Len(s.pos - head) > 30.0f, "over the shoulder: close to their head");
-		Near(s.ang.yaw, LookAt(s.pos, p.aim).yaw, 1e-4, "witness looks at the victim");
-		Near(s.ang.roll, 0.1, 1e-6, "witness view is tilted (angled view)");
-		const V3 right{ toVictim.y, -toVictim.x, 0.0f };
-		Check(Dot(s.pos - head, right) > 0.0f, "side +1 is over the right shoulder");
-		ShotPlan moved = p;
-		moved.anchor = head + V3{ 100, 0, 0 };
-		Check(NearV(Evaluate(moved, p.aim, 0.0f).pos - moved.anchor, s.pos - head, 15.0f), "camera follows the NPC");
-		ShotPlan eyes = p;
-		PlanWitness(eyes, head, 1.0f, true);
-		const Pose e = Evaluate(eyes, p.aim, 0.0f);
-		Check(Len(e.pos - head) < 15.0f && Dot(e.pos - head, toVictim) > 0.0f, "through their eyes: just in front of the face");
-	}
 
-	// --- death close-up: closer than the circling shot, pushes in, keeps looking at the body
-	{
-		ShotPlan p;
-		p.aim = { 0, 0, 100 };
-		p.radius = 45.0f;
-		p.duration = 2.6f;
-		p.dutch = 0.1f;
-		PlanCloseUp(p, 0.0f, 1.0f, 0.1f);
-		const Pose s = Evaluate(p, p.aim, 0.0f);
-		const Pose e = Evaluate(p, p.aim, p.duration);
-		Check(Len(s.pos - p.aim) < Standoff(p.radius), "close-up starts closer than the circling shot");
-		Check(Len(e.pos - p.aim) < Len(s.pos - p.aim) * 0.8f, "close-up pushes in");
-		Check(s.pos.z < p.aim.z, "close-up looks up from a little below");
-		Near(e.ang.yaw, LookAt(e.pos, p.aim).yaw, 1e-3, "close-up keeps looking at the body");
-		const V3 fallen = p.aim + V3{ 20, 10, -60 };
-		Check(NearV(Evaluate(p, fallen, 1.0f).pos - fallen, Evaluate(p, p.aim, 1.0f).pos - p.aim, 1e-3f), "close-up follows the death animation");
-	}
 
 	// --- follow the projectile, then circle the victim without a jump
 	{
@@ -537,11 +383,6 @@ int main()
 		const Pose  in = PullIn(cam, { 0, 0, 50 }, 0.5f);
 		Check(NearV(in.pos, { 150, 0, 75 }, 1e-3f), "pull-in moves toward the target");
 		Near(LookAt(in.pos, { 0, 0, 50 }).pitch, cam.ang.pitch, 1e-4, "pull-in keeps the view direction");
-		ShotPlan o;
-		o.eye = { 0, 0, 120 };
-		o.aim = { 0, 800, 90 };
-		PlanOverview(o, 1.0f, 1.0f, 0.45f, 0.0f);
-		Check(NearV(LookTarget(o, o.aim), OverviewCentre(o, o.aim), 1e-4f), "overview pulls in toward the shot's centre");
 		ShotPlan b;
 		b.eye = { 0, 0, 120 };
 		b.aim = { 0, 2000, 90 };
@@ -603,17 +444,6 @@ int main()
 		c.distScale = 0.5f;
 		PlanOrbit(c, 0.0f, 1.0f);
 		Check(Len(c.rel) < Len(o.rel) * 0.6f, "camera distance setting brings shots closer");
-		ShotPlan v;
-		v.eye = { 0, 0, 120 };
-		v.aim = { 0, 3000, 90 };
-		v.maxDist = 600.0f;
-		PlanOverview(v, 1.0f, 1.0f, 0.45f, 0.0f);
-		Check(Len(v.rel) < 700.0f, "overview never further back than the limit");
-		ShotPlan sh;
-		sh.aim = { 0, 800, 90 };
-		PlanShoulder(sh, { 0, 0, 120 }, 1.0f, 70.0f);
-		const Pose ps = Evaluate(sh, sh.aim, 0.0f);
-		Check(ps.pos.y < 0.0f && Len(ps.pos - V3{ 0, 0, 120 }) < 90.0f, "over the shoulder: just behind your head");
 	}
 
 	// --- game speed curve
@@ -626,6 +456,32 @@ int main()
 	}
 
 	TestClearance();
+
+	// --- dynamic timing
+	{
+		Near(FlightSpeed(0.3f, 1.5f, 0.4f), 0.2, 1e-5, "flight: arrives in the time left");
+		Near(FlightSpeed(0.03f, 1.5f, 0.4f), 0.02, 1e-5, "flight: fast bullet, slower game");
+		Near(FlightSpeed(9.0f, 1.5f, 0.4f), 0.4, 1e-6, "flight: capped");
+		Near(ControlFloor(0.002f, true, false, 0.08f), 0.01, 1e-6, "keep moving: flight never below 1%");
+		Near(ControlFloor(0.002f, true, true, 0.08f), 0.08, 1e-6, "keep firing: trigger held keeps slow motion speed");
+		Near(ControlFloor(0.002f, false, true, 0.08f), 0.002, 1e-6, "paused controls: no floor");
+		Check(RetraceTime(3000, 4000) > RetraceTime(3000, 30000), "retrace: slow bullets take longer");
+
+		auto run = [](bool a_moveHand, bool a_dead, float a_seconds) {
+			SettleTracker s;
+			V3 pts[SettleTracker::kPoints]{};
+			for (float t = 0; t < a_seconds; t += 0.01f) {
+				if (a_moveHand) pts[7].x = 10.0f * std::sin(6.0f * t);
+				s.Update(pts, 0.01f);
+			}
+			return s.Settled(a_dead);
+		};
+		Check(!run(false, true, 0.8f), "settle: minimum watch");
+		Check(run(false, true, 1.3f), "settle: still and dead");
+		Check(!run(false, false, 1.3f), "settle: unconfirmed waits longer");
+		Check(run(false, false, 1.8f), "settle: long quiet is enough");
+		Check(!run(true, true, 4.0f), "settle: a moving hand means still dying");
+	}
 
 	std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "ALL PASSED" : "FAILED", g_failures, g_failures == 1 ? "" : "s");
 	return g_failures == 0 ? 0 : 1;

@@ -137,7 +137,6 @@ namespace
 		struct Run
 		{
 			kc::ShotPlan                plan;
-			FireReplay::Playback        replay;
 			RE::NiPointer<RE::TESObjectREFR> victim;
 			Clock::time_point           start;
 			Clock::time_point           lastUpdate;
@@ -154,7 +153,12 @@ namespace
 			bool                        awaitDeath{ false };         // started on the shot: the victim hasn't died yet
 			float                       arrivalGame{ 0.0f };         // a flying bullet's travel time (game seconds; 0: instant)
 			float                       gameT{ 0.0f };               // game seconds since the killcam started
-			float                       flight{ 0.0f };              // 0..1: eased toward 1 while a real bullet flies
+			float                       flightEnd{ 0.0f };           // shot time the real bullet should arrive on screen
+			kc::V3                      projLast;                    // the projectile last frame
+			float                       projSpeed{ 0.0f };           // its speed as measured (units per game second)
+			bool                        projHave{ false };
+			float                       watched{ 0.0f };             // death watch time on the shot clock (holding stretches it)
+			kc::SettleTracker           settle;                      // is the death animation over?
 			bool                        seekProjectile{ false };     // follow the projectile: still looking for it
 			long long                   seekUntilMs{ 0 };
 			RE::NiPointer<RE::TESObjectREFR> projectile;             // the one being followed
@@ -168,9 +172,6 @@ namespace
 			bool                        enteredFree{ false };
 			int                         phase{ 0 };            // 0 the shot, 1 the death playing out, 2 gliding back
 			Clock::time_point           phaseAt;               // when the phase started (real time)
-			float                       deathGame{ 0.0f };     // game seconds since the victim died
-			float                       stillGame{ 0.0f };     // game seconds the body has been still
-			kc::V3                      lastCentre;
 			bool                        quick{ false };        // a quick realtime VATS killcam: no playing out
 			int                         enterFreeIn{ 0 };      // frames left before the free camera starts (see Start)
 			bool                        keepControl{ false };  // your controls keep working (third person camera driven)
@@ -178,9 +179,6 @@ namespace
 			float                       baseFloor{ 0.0f };   // the floor the victim stood on (their feet)
 			float                       floorNow{ 0.0f };    // the floor height the camera keeps above, smoothed
 			bool                        haveFloor{ false };
-			RE::NiPointer<RE::Actor>    witness;          // witness camera: the NPC it films from
-			kc::V3                      anchorSmooth;     // their head, smoothed
-
 			const char*                 camera{ "" };      // the camera's name (CameraName)
 			Clock::time_point           deathAt;           // when the death started playing out (phase 1)
 			Clock::time_point           glideAt;           // when the glide back started (phase 2)
@@ -192,7 +190,6 @@ namespace
 
 		std::mutex  g_poseLock;
 		kc::ShotPlan g_posePlan;
-		std::optional<kc::Pose> g_insert;  // published on the main thread under g_poseLock
 		kc::V3      g_poseAim;
 		Clock::time_point g_poseStart;
 		float       g_poseScale{ 1.0f };
@@ -201,11 +198,10 @@ namespace
 		float       g_poseShot{ 0.0f };        // shot time at the last update (slower than real time while held)
 		float       g_poseRate{ 1.0f };        // how fast shot time runs now
 		Clock::time_point g_poseShotAt;  // < 1: the camera has slid in toward its target because of a wall
-		const char* g_mountKind{ "" };    // "wall" / "ceiling" for the log
-		RE::NiPointer<RE::Actor> g_pickedWitness;  // set by Plan for Start
 		bool              g_planKillingShot{ false };  // Start from the killing shot: the camera leaves with the bullet
 		// your hits on the victim of a killcam started on the shot (written by the hit event, any thread)
 		std::atomic<std::uint32_t> g_awaitVictim{ 0 };
+		std::atomic_bool           g_sceneDead{ false };  // the game has finished the victim's death
 		std::atomic<long long>     g_awaitHitMs{ 0 };
 		std::atomic<unsigned int> g_sceneVictim{ 0 };
 		std::atomic<long long> g_sceneHitMs{ 0 };
@@ -233,7 +229,6 @@ namespace
 		kc::Pose CurrentPose()
 		{
 			std::scoped_lock lock(g_poseLock);
-			if (g_insert) return *g_insert;
 			// shot time, carried on smoothly between updates
 			const float shot = g_poseShot + g_poseRate * std::min(0.1f, Elapsed(g_poseShotAt));
 			kc::Pose     p = kc::Evaluate(g_posePlan, g_poseAim, shot);
@@ -267,7 +262,7 @@ namespace
 				*a_rot = g_returnRot;
 			}
 			a_toOrig = g_returnToOrig;
-			return kc::Smooth(std::clamp(Elapsed(g_returnStart) / std::max(0.05f, g_cfg.returnTime), 0.0f, 1.0f));
+			return kc::Smooth(std::clamp(Elapsed(g_returnStart) / std::max(0.05f, kReturnSeconds), 0.0f, 1.0f));
 		}
 
 		// ---- Smooth VATS camera (optional): during realtime VATS in third person, the view follows where the
@@ -655,10 +650,7 @@ namespace
 			{
 				std::scoped_lock lock(g_poseLock);
 				g_returning = false;
-				g_insert.reset();
 			}
-			g_run.replay.stop(a_loading);
-			FireReplay::clear();
 			g_awaitVictim = 0;
 			// VU relinquishes a changed multiplier and can reacquire it at 1x.
 			// Never reset an unrelated slowdown or overwrite an external transition.
@@ -707,7 +699,6 @@ namespace
 			g_sceneHitMs = 0;
 			Ragdoll::Release();
 			g_run.victim.reset();
-			g_run.witness.reset();
 			g_run.projectile.reset();
 			g_run.seekProjectile = false;
 			g_cooldownUntil = NowMs() + static_cast<long long>(g_cfg.cooldown * 1000.0f);
@@ -731,252 +722,26 @@ namespace
 			}
 		}
 
-		// Plan the shot: bullet flight when it makes sense and the camera has a clear view, else circling,
-		// starting from a side the camera can actually see the victim from.
-		// A spot on a wall or ceiling near the victim for a fixed camera. Rays go out from the victim in a
-		// ring of directions at three heights; each surface hit far enough away (and facing the right way)
-		// is a candidate. Higher spots, a comfortable distance and seeing you too score best.
-		std::optional<kc::V3> FindMount(const kc::ShotPlan& p, const char*& a_kind)
-		{
-			const bool  walls = g_cfg.mountSurfaces != 2;
-			const bool  ceilings = g_cfg.mountSurfaces != 1;
-			const float minDist = std::max(p.radius * 2.5f, 120.0f);
-			const float maxDist = g_cfg.mountRange;
-			const float turn = Deg(RandomPercent() * 0.45f);  // a different ring every time
-			std::optional<kc::V3> best;
-			float                 bestScore = -1e9f;
-			int                   tried = 0, found = 0;
-			for (const float elevDeg : { 20.0f, 45.0f, 70.0f }) {
-				const float e = Deg(elevDeg);
-				for (int i = 0; i < 8; ++i) {
-					const float  az = turn + Deg(45.0f * static_cast<float>(i));
-					const kc::V3 dir{ std::sin(az) * std::cos(e), std::cos(az) * std::cos(e), std::sin(e) };
-					const float  startOff = p.radius * 1.1f;
-					const auto   hit = Scene::Cast(p.aim + dir * startOff, p.aim + dir * maxDist);
-					++tried;
-					if (!hit.hit) {
-						continue;
-					}
-					const float dist = startOff + hit.dist;
-					const bool  isWall = std::fabs(hit.normal.z) < 0.5f;
-					const bool  isCeiling = hit.normal.z < -0.6f;
-					if (dist < minDist || !((isWall && walls) || (isCeiling && ceilings))) {
-						continue;
-					}
-					// the surface's front, facing the victim (not the back of something thin)
-					if (kc::Dot(hit.normal, dir) > -0.2f) {
-						continue;
-					}
-					// just off the surface, back toward the victim
-					const kc::V3 cam = hit.point - dir * 20.0f + hit.normal * 6.0f;
-					if (!Scene::ClearView(cam, p.aim, p.radius) || !Scene::InWorld(cam)) {
-						continue;
-					}
-					++found;
-					float score = elevDeg / 70.0f - std::fabs(dist - 420.0f) / 700.0f;
-					if (Scene::ClearView(cam, p.eye, 40.0f)) {
-						score += 0.6f;  // you're in the shot too
-					}
-					if (score > bestScore) {
-						bestScore = score;
-						best = cam;
-						a_kind = isCeiling ? "ceiling" : "wall";
-					}
-				}
-			}
-			
-			return best;
-		}
-
-		// A nearby NPC (alive, not the victim, not you) who can see the victim, for the witness camera.
-		// The camera spot beside their head must be clear too. A comfortable distance, seeing you as well,
-		// and being one of the victim's friends (an enemy of yours) score best.
-		struct WitnessPick
-		{
-			RE::NiPointer<RE::Actor> actor;
-			kc::V3                   head;
-			float                    side{ 1.0f };
-		};
-
-		std::optional<WitnessPick> FindWitness(const kc::ShotPlan& p, RE::TESObjectREFR* a_victim)
-		{
-			auto player = RE::PlayerCharacter::GetSingleton();
-			auto lists = RE::ProcessLists::GetSingleton();
-			if (!player || !lists) {
-				return std::nullopt;
-			}
-			std::optional<WitnessPick> best;
-			float                      bestScore = -1e9f;
-			int                        looked = 0;
-			for (const auto& handle : lists->highActorHandles) {
-				const auto actor = handle.get();
-				if (!actor || actor.get() == a_victim || actor.get() == player || actor->IsDead(false) || !actor->Get3D()) {
-					continue;
-				}
-				const kc::V3 head = Scene::Head(actor.get());
-				const float  d = kc::Len(p.aim - head);
-				if (!kc::Finite(head) || d < 200.0f || d > g_cfg.witnessRange) {
-					continue;
-				}
-				++looked;
-				const kc::V3 fwd = kc::Norm(p.aim - head);
-				if (!Scene::ClearView(head + fwd * 20.0f, p.aim, p.radius)) {
-					continue;  // they can't see it
-				}
-				// over whichever shoulder is clear (random first)
-				const float first = RandomPercent() < 50.0f ? 1.0f : -1.0f;
-				for (const float s : { first, -first }) {
-					kc::ShotPlan w = p;
-					kc::PlanWitness(w, head, s, g_cfg.witnessView == 1);
-					const kc::V3 cam = kc::Evaluate(w, p.aim, 0.0f).pos;
-					if (!Scene::ClearLine(head, cam, 5.0f) || !Scene::ClearView(cam, p.aim, p.radius)) {
-						continue;
-					}
-					float score = -std::fabs(d - 700.0f) / 1000.0f + RandomPercent() / 1000.0f;
-					if (Scene::ClearView(cam, p.eye, 40.0f)) {
-						score += 0.4f;  // you're in the shot too
-					}
-					if (actor->GetHostileToActor(player)) {
-						score += 0.2f;  // watching their friend go down
-					}
-					if (score > bestScore) {
-						bestScore = score;
-						best = WitnessPick{ actor, head, s };
-					}
-					break;
-				}
-			}
-			
-			return best;
-		}
-
-		void Plan(kc::ShotPlan& p, int a_kind, const kc::V3* a_shotDir, RE::TESObjectREFR* a_victim)
+		// Plan the shot: bullet flight (if on) when it makes sense and the camera has a clear view, else
+		// circling, starting from a side the camera can actually see the victim from.
+		void Plan(kc::ShotPlan& p, int a_kind, const kc::V3* a_shotDir)
 		{
 			const float dist = kc::Len(p.aim - p.eye);
-			p.duration = g_cfg.duration;
-			if (VU::RealtimeActive() && g_cfg.realtimeKillcam == 1) {
-				p.duration = g_cfg.quickDuration;  // quick killcams during realtime VATS: back to the fight sooner
-			}
+			p.duration = VU::RealtimeActive() && g_cfg.realtimeKillcam == 1 ? kQuickSeconds : kShotSeconds;
 			p.distScale = g_cfg.cameraDistance / 100.0f;
-			p.maxDist = g_cfg.maxCameraDistance;
-			p.shoulderBack = g_cfg.shoulderDistance;
 			p.orbitSpeed = Deg(g_cfg.circleSpeed);
 			p.dutch = Deg(g_cfg.tilt);
 			p.spin = Deg(g_cfg.bulletSpin);
 			p.dir = a_shotDir ? kc::Norm(*a_shotDir, kc::Norm(p.aim - p.eye)) : kc::Norm(p.aim - p.eye);
 			const float first = RandomPercent() < 50.0f ? 1.0f : -1.0f;
-			// Random: a different style for each kill
-			int shotStyle = g_cfg.style;
-			if (shotStyle == 4) {
-				// Random: from the styles turned on for it
-				int pool[5];
-				int n = 0;
-				if (g_cfg.randBullet) pool[n++] = 0;
-				if (g_cfg.randCircle) pool[n++] = 1;
-				if (g_cfg.randOverview) pool[n++] = 2;
-				if (g_cfg.randCloseUp) pool[n++] = 3;
-				if (g_cfg.randShoulder) pool[n++] = 5;
-				shotStyle = n > 0 ? pool[std::min(n - 1, static_cast<int>(RandomPercent() / 100.0f * n))] : 0;
-			}
+			const float travel = std::min(kc::RetraceTime(dist, Scene::EquippedBulletSpeed(RE::PlayerCharacter::GetSingleton())), 0.6f * p.duration);
 
-			// wall/ceiling camera and witness camera, when turned on and possible here (both possible: either
-			// one, at random); else the normal style
-			g_pickedWitness.reset();
-			const char*                kind = "";
-			// (not for a killcam started on the killing shot: that one leaves with the bullet; and only this
-			// often, so the Style gets its turn too)
-			if (g_planKillingShot && a_kind == 0) {
-				shotStyle = 0;
-			}
-			const bool special = !g_planKillingShot && RandomPercent() < g_cfg.specialChance;
-			std::optional<kc::V3>      mount = special && g_cfg.mounted ? FindMount(p, kind) : std::nullopt;
-			std::optional<WitnessPick> witness = special && g_cfg.witness ? FindWitness(p, a_victim) : std::nullopt;
-			if (mount && witness) {
-				if (RandomPercent() < 50.0f) {
-					mount.reset();
-				} else {
-					witness.reset();
-				}
-			}
-			if (witness) {
-				kc::PlanWitness(p, witness->head, witness->side, g_cfg.witnessView == 1);
-				g_pickedWitness = witness->actor;
-				return;
-			}
-			if (mount) {
-				kc::PlanMounted(p, *mount);
-				g_mountKind = kind;
-				return;
-			}
-
-			if (shotStyle == 5) {
-				// over your shoulder: you in the foreground, the victim beyond
-				if (auto player = RE::PlayerCharacter::GetSingleton()) {
-					const kc::V3 head = Scene::Head(player);
-					for (const float side : { first, -first }) {
-						kc::ShotPlan c = p;
-						kc::PlanShoulder(c, head, side, g_cfg.shoulderDistance);
-						const kc::V3 cam = kc::Evaluate(c, c.aim, 0.0f).pos;
-						if (Scene::ClearLine(head, cam, 5.0f) && Scene::ClearView(cam, c.aim, c.radius)) {
-							p = c;
-							return;
-						}
-					}
-				}
-				// no room behind you: circle instead
-			}
-
-			if (shotStyle == 3) {
-				// death close-up: in front of the victim (where they face) first, then around them
-				const float facing = a_victim ? a_victim->data.angle.z : std::atan2(p.eye.x - p.aim.x, p.eye.y - p.aim.y);
-				for (const float off : { 30.0f, 60.0f, 100.0f, 140.0f, 180.0f }) {
-					for (const float side : { first, -first }) {
-						kc::ShotPlan c = p;
-						kc::PlanCloseUp(c, facing + side * Deg(off), -side, Deg(g_cfg.circleSpeed) * 0.35f);
-						if (Scene::CameraSpot(c.aim + c.rel, c.aim, c.radius)) {
-							p = c;
-							return;
-						}
-					}
-				}
-				// no room: circle instead
-			}
-
-			if (shotStyle == 2) {
-				// the full wide shot first, then smaller ones (indoors there may be no room); best is a spot
-				// that sees both of you, else one that at least sees the victim
-				std::optional<kc::ShotPlan> victimOnly;
-				for (const float distMul : { 1.0f, 0.65f, 0.4f }) {
-					for (const float heightMul : { 0.45f, 0.2f }) {
-						for (const float side : { first, -first }) {
-							kc::ShotPlan o = p;
-							kc::PlanOverview(o, side, distMul, heightMul, Deg(g_cfg.overviewDrift));
-							const kc::V3 camPos = kc::OverviewCentre(o, o.aim) + o.rel;
-							if (!Scene::CameraSpot(camPos, o.aim, o.radius)) {
-								continue;
-							}
-							if (Scene::ClearView(camPos, o.eye, 40.0f)) {
-								p = o;
-								return;
-							}
-							if (!victimOnly) {
-								victimOnly = o;
-							}
-						}
-					}
-				}
-				if (victimOnly) {
-					p = *victimOnly;
-					return;
-				}
-				// no room for an overview at all: circle the victim instead
-			}
-
-			const bool wantBullet = shotStyle == 0 && a_kind == 0 && dist > 350.0f;
+			const bool wantBullet = g_cfg.bulletFlight && a_kind == 0 && dist > 350.0f;
 			if (wantBullet) {
 				for (const float side : { first, -first }) {
 					kc::ShotPlan b = p;
 					kc::PlanBullet(b, side);
+					b.travel = travel;
 					if (Scene::CameraSpot(b.aim + b.rel, b.aim, b.radius)) {
 						p = b;
 						return;
@@ -986,6 +751,7 @@ namespace
 				// own path, it got through), pulling up closer
 				kc::ShotPlan b = p;
 				kc::PlanBullet(b, first);
+				b.travel = travel;
 				b.rel = b.rel * 0.6f;
 				if (Scene::CameraSpot(b.aim + b.rel, b.aim, b.radius)) {
 					p = b;
@@ -1027,31 +793,13 @@ namespace
 			
 		}
 
-		// The camera's name, the same in the log, on screen (Show which camera) and in the settings menu
 		const char* CameraName(const kc::ShotPlan& p)
 		{
-			switch (p.style) {
-			case kc::Style::kBullet:
-				return "Bullet flight";
-			case kc::Style::kOverview:
-				return "Overview";
-			case kc::Style::kMounted:
-				return std::string_view(g_mountKind) == "ceiling" ? "Ceiling camera" : "Wall camera";
-			case kc::Style::kCloseUp:
-				return "Death close-up";
-			case kc::Style::kShoulder:
-				return "Over your shoulder";
-			case kc::Style::kFollow:
-				return "Follow the projectile";
-			case kc::Style::kWitness:
-				return p.witnessEyes ? "Witness camera (their eyes)" : "Witness camera (their shoulder)";
-			default:
-				return "Circling";
-			}
+			return p.style == kc::Style::kBullet ? "Bullet flight" : "Circling";
 		}
 
 		// a_kind: 0 gun, 1 melee, 2 explosive
-		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir, std::uint32_t gun = 0, long long hit = 0)
+		bool Start(RE::TESObjectREFR* a_victim, int a_kind, int a_limb, const kc::V3* a_shotDir)
 		{
 			auto cam = RE::PlayerCamera::GetSingleton();
 			auto player = RE::PlayerCharacter::GetSingleton();
@@ -1075,7 +823,7 @@ namespace
 			// never closer to the body than this: whatever pushes the camera in (the circling's push-in, a wall,
 			// the close-up) it can't end up inside the body. Bigger bodies, further out.
 			p.minDist = std::clamp(0.6f * bodySize + 25.0f, 45.0f, 170.0f);
-			Plan(p, a_kind, a_shotDir, a_victim);
+			Plan(p, a_kind, a_shotDir);
 
 			// in first person the game may not draw your body for a free camera: show your character by going
 			// to third person first (and back to first person afterwards)
@@ -1152,9 +900,7 @@ namespace
 			}
 			g_run.keepControl = keep;
 			g_run.switchedToThird = switchedToThird;
-			g_run.witness = p.style == kc::Style::kWitness ? g_pickedWitness : RE::NiPointer<RE::Actor>{};
-			g_run.anchorSmooth = p.anchor;
-			g_pickedWitness.reset();
+			g_sceneDead = false;
 
 			g_run.timer = TimerSnapshot();
 			g_run.savedTime = GameSpeed();
@@ -1166,14 +912,8 @@ namespace
 			g_run.savedFov = cam->worldFOV;
 			g_run.lastFov = cam->worldFOV;
 			g_run.ownFov = g_cfg.fovStyle != 0 && std::isfinite(cam->worldFOV) && cam->worldFOV > 20.0f && cam->worldFOV < 150.0f;
-			std::optional<kc::Pose> intro;
-			if (!g_planKillingShot && !VU::RealtimeActive() && a_kind == 0 && playerWeaponDrawn &&
-			    (switchedToThird || startId == RE::CameraStates::k3rdPerson)) {
-				intro = g_run.replay.start(player, gun, hit);
-			}
 			{
 				std::scoped_lock lock(g_poseLock);
-				g_insert = intro;
 				g_posePlan = p;
 				g_poseAim = p.aim;
 				g_poseStart = g_run.start;
@@ -1247,44 +987,88 @@ namespace
 			g_posePlan = g_run.plan;
 		}
 
-		void TickFollow(float a_t)
+		// Track the real projectile. Its speed is measured as it flies (so projectile mods, speed multipliers
+		// and drag are all accounted for), which gives its arrival time. With the bullet flight on, the camera
+		// rides behind it.
+		void TickProjectile(float a_t, float a_gameDt)
 		{
-			auto player = RE::PlayerCharacter::GetSingleton();
+			const bool ride = g_cfg.bulletFlight && (g_run.plan.style == kc::Style::kBullet || g_run.plan.style == kc::Style::kFollow);
 			if (g_run.seekProjectile) {
-				if (auto proj = Scene::FreshProjectile(player)) {
+				if (auto proj = Scene::FreshProjectile(RE::PlayerCharacter::GetSingleton())) {
 					g_run.seekProjectile = false;
 					g_run.projectile = proj;
-					const auto pr = static_cast<RE::Projectile*>(proj.get());
-					kc::PlanFollow(g_run.plan, ToV3(proj->data.location), ToV3(pr->velocity), g_cfg.chaseDistance, g_run.plan.orbitSign);
-					SyncPose();
+					g_run.projHave = false;
+					g_run.flightEnd = a_t + (ride ? kFlightSeconds : 0.5f);
+					if (ride) {
+						const auto pr = static_cast<RE::Projectile*>(proj.get());
+						kc::PlanFollow(g_run.plan, ToV3(proj->data.location), ToV3(pr->velocity), g_cfg.chaseDistance, g_run.plan.orbitSign);
+						SyncPose();
+					}
 				} else if (NowMs() > g_run.seekUntilMs) {
-					g_run.seekProjectile = false;  // none (the weapon hits instantly): the bullet flight it already is
-					
+					g_run.seekProjectile = false;  // none (hits instantly): the estimate, if any, stays
 				}
 				return;
 			}
-			const auto pr = static_cast<RE::Projectile*>(g_run.projectile.get());
+			const auto   pr = static_cast<RE::Projectile*>(g_run.projectile.get());
 			const kc::V3 pos = ToV3(pr->data.location);
+			const kc::V3 vel = ToV3(pr->velocity);
+			const kc::V3 to = g_run.aimSmooth - pos;
+			const bool   passed = kc::Finite(vel) && kc::Dot(to, vel) < 0.0f;
 			const bool   gone = pr->IsDeleted() || !pr->GetParentCell() || !pr->impacts.empty() || !kc::Finite(pos) ||
-			                  a_t > 10.0f;
+			                  (passed && kc::Len(to) > 500.0f) || a_t > 10.0f;
 			if (!gone) {
-				const kc::V3 vel = ToV3(pr->velocity);
-				g_run.plan.anchor = pos;
-				if (kc::Finite(vel) && kc::Len(vel) > 1.0f) {
-					g_run.plan.dir = kc::Norm(vel);
+				if (g_run.projHave && a_gameDt > 1e-6f) {
+					const float seen = kc::Len(pos - g_run.projLast) / a_gameDt;
+					if (std::isfinite(seen) && seen > 100.0f && seen < 1.0e6f) {
+						g_run.projSpeed = g_run.projSpeed > 0.0f ? g_run.projSpeed * 0.7f + seen * 0.3f : seen;
+					}
 				}
-				std::scoped_lock lock(g_poseLock);
-				g_posePlan.anchor = g_run.plan.anchor;
-				g_posePlan.dir = g_run.plan.dir;
+				g_run.projLast = pos;
+				g_run.projHave = true;
+				const float speed = g_run.projSpeed > 0.0f ? g_run.projSpeed : kc::Len(vel);
+				if (std::isfinite(speed) && speed > 100.0f) {
+					g_run.arrivalGame = g_run.gameT + (passed ? 0.0f : kc::Len(to) / speed);
+				}
+				if (g_run.plan.style == kc::Style::kFollow) {
+					g_run.plan.anchor = pos;
+					if (kc::Finite(vel) && kc::Len(vel) > 1.0f) {
+						g_run.plan.dir = kc::Norm(vel);
+					}
+					SyncPose();
+				}
 				return;
 			}
-			// it hit: circle the victim from where the camera is, for the rest of a normal killcam
-			const kc::Pose now = kc::Evaluate(g_run.plan, g_run.aimSmooth, a_t);
-			kc::FollowToOrbit(g_run.plan, now.pos, g_run.aimSmooth, a_t);
-			g_run.plan.duration = a_t + 0.6f * g_cfg.duration;
+			g_run.arrivalGame = g_run.gameT;
 			g_run.projectile.reset();
-			SyncPose();
-			
+			if (g_run.plan.style == kc::Style::kFollow) {
+				// it hit: circle the victim from where the camera is
+				const kc::Pose now = kc::Evaluate(g_run.plan, g_run.aimSmooth, a_t);
+				kc::FollowToOrbit(g_run.plan, now.pos, g_run.aimSmooth, a_t);
+				g_run.plan.duration = a_t + 0.6f * kShotSeconds;
+				SyncPose();
+			}
+		}
+
+		// every skeleton point of the victim, for the settle check (missing or blown off: NaN)
+		void TickSettle(float a_gameDt)
+		{
+			auto* ref = g_run.victim.get();
+			kc::V3 torso;
+			if (!ref || !Scene::LimbPoint(ref, Scene::kTorso, torso)) {
+				float radius = 0.0f;
+				if (!Scene::Body(ref, torso, radius)) {
+					return;
+				}
+			}
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			kc::V3      points[kc::SettleTracker::kPoints];
+			for (int i = 0; i < kc::SettleTracker::kPoints; ++i) {
+				kc::V3 p;
+				const bool ok = Scene::LimbPoint(ref, i, p) && kc::Len(p - torso) < 1.3f * g_run.bodySize + 40.0f;
+				points[i] = ok ? p : kc::V3{ nan, nan, nan };
+			}
+			points[Scene::kTorso] = torso;
+			g_run.settle.Update(points, a_gameDt);
 		}
 
 		// every frame (F4SE permanent task, main thread)
@@ -1309,9 +1093,6 @@ namespace
 
 		bool BeginReturn()
 		{
-			if (g_cfg.returnStyle == 0) {
-				return false;
-			}
 			kc::V3   pos;
 			kc::Quat rot;
 			const bool toOrig = g_run.keepControl;
@@ -1353,7 +1134,7 @@ namespace
 		void TickFloor(float dt)
 		{
 			const kc::ShotPlan& plan = g_run.plan;
-			if (!g_cfg.avoidWalls || plan.style == kc::Style::kMounted) {
+			if (!g_cfg.avoidWalls) {
 				std::scoped_lock lock(g_poseLock);
 				g_poseFloorOn = false;
 				g_run.haveFloor = false;
@@ -1411,7 +1192,6 @@ namespace
 				}
 			}
 			if (!g_active.load()) {
-				FireReplay::record();
 				// while nothing plays: keep the rotation layout checked, every few seconds, for free
 				if (const long long now = NowMs(); now - g_lastCalibrateMs > (g_convKnown ? 20000 : 1500)) {
 					g_lastCalibrateMs = now;
@@ -1455,12 +1235,11 @@ namespace
 			}
 			// hold to slow: the shot's clock (camera move and slow-motion curve) runs slower while held, so the
 			// killcam lasts longer; eased so it never jerks
-			const float wantRate = SlowHold::Held() ? g_cfg.holdSlowPercent / 100.0f : 1.0f;
+			const float wantRate = SlowHold::Held() ? kHoldRate : 1.0f;
 			g_run.rate += (wantRate - g_run.rate) * (1.0f - std::exp(-8.0f * dt));
-			// Playback gets its own short shot-clock interval, so the cut cannot skip bullet travel.
-			const bool inserting = g_run.replay.active;
-			if (!inserting) g_run.shotTime += dt * g_run.rate;
-			g_run.gameT += dt * std::clamp(GameSpeed(), 0.0f, 4.0f);
+			g_run.shotTime += dt * g_run.rate;
+			const float gameDt = dt * std::clamp(GameSpeed(), 0.0f, 4.0f);
+			g_run.gameT += gameDt;
 			const float t = g_run.shotTime;
 			auto        ui = RE::UI::GetSingleton();
 			auto        player = RE::PlayerCharacter::GetSingleton();
@@ -1474,19 +1253,6 @@ namespace
 				g_run.enteredFree = false;  // something else took the camera: leave it with them
 				return End();
 			}
-			if (inserting) {
-				const auto frame = g_run.replay.tick(player, dt * g_run.rate);
-				if (!frame) {
-					g_run.replay.stop();
-					g_run.haveFloor = false;
-				}
-				std::scoped_lock lock(g_poseLock);
-				g_insert = frame;
-				if (!frame) {
-					g_poseFloorOn = false;
-					g_poseStart = nowT;
-				}
-			}
 			// after the shot: the death playing out (optional), then the glide back to your view (optional)
 			if (g_run.phase == 0 && t >= g_run.plan.duration && !BulletInFlight()) {
 				const bool watch = g_cfg.fullDeath && !g_run.quick && g_run.victim && (g_run.victim->IsDead(false) || g_run.awaitDeath || g_run.keepControl);
@@ -1499,10 +1265,10 @@ namespace
 				}
 			}
 			if (g_run.phase == 1) {
+				g_run.watched += dt * g_run.rate;
 				const bool recentHit = NowMs() - g_sceneHitMs.load() < 1500;
-				const bool still = g_run.deathGame >= g_cfg.deathMin && g_run.stillGame >= 0.4f && !recentHit;
-				if (!g_run.victim || (g_run.deathGame >= g_cfg.deathMax && !recentHit) || still || Elapsed(g_run.phaseAt) > 12.0f) {
-					
+				const bool settled = g_run.settle.Settled(g_sceneDead.load()) && !recentHit;
+				if (!g_run.victim || settled || g_run.watched >= g_cfg.deathWatchMax) {
 					g_run.phase = 2;
 					g_run.phaseAt = nowT;
 					g_run.glideAt = nowT;
@@ -1512,16 +1278,16 @@ namespace
 				}
 			}
 			if (g_run.phase == 2) {
-				if (Elapsed(g_run.phaseAt) >= g_cfg.returnTime) {
+				if (Elapsed(g_run.phaseAt) >= kReturnSeconds) {
 					return End();
 				}
 				RefreshReturn();
 			}
-			const float extra = (g_cfg.fullDeath ? 12.0f : 0.0f) + g_cfg.returnTime;  // the two after-shot phases
+			const float extra = (g_cfg.fullDeath ? g_cfg.deathWatchMax * kHoldStretch : 0.0f) + kReturnSeconds;  // the two after-shot phases
 			if (real > 12.0f + extra) {
 				return End();
 			}
-			if (g_run.phase == 0 && real > std::min((g_run.plan.duration + g_run.replay.elapsed) * g_cfg.holdMaxStretch, 15.0f)) {
+			if (g_run.phase == 0 && real > std::min(g_run.plan.duration * kHoldStretch, 15.0f)) {
 				return End();
 			}
 			// started on the shot: wait for the victim to die; if they don't soon after the bullet should have
@@ -1544,7 +1310,7 @@ namespace
 				}
 			}
 			if (following) {
-				TickFollow(t);
+				TickProjectile(t, gameDt);
 			}
 			// overlays that open during the killcam (realtime VATS's target labels when it's switched on by its
 			// hotkey, floating subtitles...) are hidden too
@@ -1556,33 +1322,17 @@ namespace
 			if (Scene::Focus(g_run.victim.get(), g_run.limb, centre, radius, g_run.bodySize) &&
 				kc::Len(centre - g_run.aimSmooth) < std::max(250.0f, 3.0f * g_run.bodySize)) {  // (a jump: not the body)
 				g_run.aimSmooth = kc::Lerp(g_run.aimSmooth, centre, 1.0f - std::exp(-12.0f * dt));
-				if (g_run.victim && g_run.victim->IsDead(false)) {
-					const float gameDt = dt * std::clamp(GameSpeed(), 0.0f, 4.0f);
-					if (g_run.deathGame > 0.0f && gameDt > 1e-5f) {
-						const float speed = kc::Len(centre - g_run.lastCentre) / gameDt;  // units per game second
-						g_run.stillGame = speed < 12.0f ? g_run.stillGame + gameDt : 0.0f;
-					}
-					g_run.deathGame += std::max(gameDt, 1e-5f);
-					g_run.lastCentre = centre;
-				}
 			}
-			if (g_run.plan.style == kc::Style::kShoulder) {
-				if (auto me = RE::PlayerCharacter::GetSingleton()) {
-					g_run.anchorSmooth = kc::Lerp(g_run.anchorSmooth, Scene::Head(me), 1.0f - std::exp(-10.0f * dt));
+			// dying counts from no health: the game may not call them dead until the animation is over
+			if (auto* actor = g_run.victim ? g_run.victim->As<RE::Actor>() : nullptr) {
+				auto avs = RE::ActorValue::GetSingleton();
+				if (actor->IsDead(false) || (avs && avs->health && actor->GetActorValue(*avs->health) <= 0.0f)) {
+					TickSettle(gameDt);
 				}
-				g_run.plan.anchor = g_run.anchorSmooth;
-			}
-			if (g_run.witness && g_run.plan.style == kc::Style::kWitness) {
-				// follow the witness's head as they move (they may flinch, turn, run): smoothed
-				if (g_run.witness->Get3D()) {
-					g_run.anchorSmooth = kc::Lerp(g_run.anchorSmooth, Scene::Head(g_run.witness.get()), 1.0f - std::exp(-10.0f * dt));
-				}
-				g_run.plan.anchor = g_run.anchorSmooth;
 			}
 			{
 				std::scoped_lock lock(g_poseLock);
 				g_poseAim = g_run.aimSmooth;
-				g_posePlan.anchor = g_run.anchorSmooth;
 				g_poseShot = g_run.shotTime;
 				g_poseRate = g_run.rate;
 				g_poseShotAt = nowT;
@@ -1590,13 +1340,13 @@ namespace
 
 			// the floor under the camera: it never goes below it. Worked out before the wall check, which then
 			// looks along the camera's real (lifted) path, and so can't be fooled by the floor.
-			if (!g_run.replay.active) TickFloor(dt);
+			TickFloor(dt);
 
 			// walls and ceilings during moving shots: slide in front of them instead of going through
-			// (not during the bullet flight: the bullet got through; not for a mounted camera: it's on the wall)
+			// (not during the bullet flight: the bullet got through)
 			const kc::ShotPlan& plan = g_run.plan;
 			
-			if (!g_run.replay.active && g_cfg.avoidWalls && plan.style != kc::Style::kMounted && plan.style != kc::Style::kWitness && plan.style != kc::Style::kShoulder && plan.style != kc::Style::kFollow && !kc::InFlight(plan, t)) {
+			if (g_cfg.avoidWalls && plan.style != kc::Style::kFollow && !kc::InFlight(plan, t)) {
 				kc::Pose       raw = kc::Evaluate(plan, g_run.aimSmooth, t);
 				const kc::V3   target = kc::LookTarget(plan, g_run.aimSmooth);
 				if (g_run.haveFloor) {
@@ -1605,7 +1355,7 @@ namespace
 				const float len = kc::Len(raw.pos - target);
 				if (len > 1.0f) {
 					const kc::V3 out = (raw.pos - target) * (1.0f / len);
-					const float  startOff = plan.style == kc::Style::kOverview ? 0.0f : std::min(plan.radius * 1.1f, 0.6f * len);
+					const float  startOff = std::min(plan.radius * 1.1f, 0.6f * len);
 					const auto   hit = Scene::Cast(target + out * startOff, raw.pos);
 					// A floor in the way isn't a wall: that is the floor clamp's job. (Counting it made the camera
 					// jump in and out as the body settled on the floor, which flickered, and pulled it into the body.)
@@ -1640,18 +1390,19 @@ namespace
 					} else {
 						// gliding back: speed eases up to what it was, with the camera
 						const float from = watch ? std::max(slow, deathSpeed) : g_run.savedTime;
-						const float k = kc::Smooth(std::clamp(Elapsed(g_run.phaseAt) / g_cfg.returnTime, 0.0f, 1.0f));
+						const float k = kc::Smooth(std::clamp(Elapsed(g_run.phaseAt) / kReturnSeconds, 0.0f, 1.0f));
 						speed = from + (g_run.savedTime - from) * k;
 					}
-					// a real bullet in the air: slower still, so you can watch it fly (eased in and out)
-					const float wantFlight = BulletInFlight() ? 1.0f : 0.0f;
-					g_run.flight += (wantFlight - g_run.flight) * (1.0f - std::exp(-(wantFlight > g_run.flight ? 20.0f : 6.0f) * dt));
-					if (g_run.flight > 0.001f) {
-						const float flying = std::min(speed, g_cfg.flightSpeed / 100.0f * g_run.rate);
-						speed = speed + (flying - speed) * g_run.flight;
+					// a real bullet on its way: the speed comes from how long it still needs, applied at once
+					// (easing in would let a fast bullet arrive first)
+					const bool flying = g_run.awaitDeath && BulletInFlight();
+					if (flying && !g_run.seekProjectile && g_run.arrivalGame > g_run.gameT) {
+						speed = kc::FlightSpeed(g_run.arrivalGame - g_run.gameT, g_run.flightEnd - t,
+							std::max(slow, deathSpeed)) * g_run.rate;
+						speed = kc::ControlFloor(speed, g_run.keepControl, SlowHold::g_attacking.load(), slow);
 					}
 					const float current = GameSpeed();
-					const float blended = current + (speed - current) * (1.0f - std::exp(-12.0f * dt));
+					const float blended = flying ? speed : current + (speed - current) * (1.0f - std::exp(-12.0f * dt));
 					SetGameSpeed(std::min(g_run.savedTime, std::max(0.002f, blended)));
 				}
 			}
@@ -1665,7 +1416,7 @@ namespace
 						static constexpr float kStrength[4]{ 0.0f, 0.6f, 1.0f, 1.5f };
 						float want = kc::FovOffset(g_run.plan, t, kStrength[g_cfg.fovStyle]);
 						if (g_run.phase == 2) {
-							want *= 1.0f - kc::Smooth(std::clamp(Elapsed(g_run.phaseAt) / g_cfg.returnTime, 0.0f, 1.0f));
+							want *= 1.0f - kc::Smooth(std::clamp(Elapsed(g_run.phaseAt) / kReturnSeconds, 0.0f, 1.0f));
 						}
 						g_run.fovNow += (want - g_run.fovNow) * (1.0f - std::exp(-18.0f * dt));
 						const float fov = std::clamp(g_run.savedFov + g_run.fovNow, 30.0f, 140.0f);
