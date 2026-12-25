@@ -86,32 +86,6 @@ jobs:
           path: package/
           if-no-files-found: error
 
-      - name: Build WeaponFOV (Pip-Boy safe)
-        shell: pwsh
-        run: |
-          xmake build -y WeaponFOV
-          New-Item -ItemType Directory -Force -Path weaponfov/F4SE/Plugins | Out-Null
-          Copy-Item build/windows/x64/releasedbg/WeaponFOV.dll weaponfov/F4SE/Plugins/
-
-      - name: Upload WeaponFOV
-        uses: actions/upload-artifact@v4
-        with:
-          name: WeaponFOV
-          path: weaponfov/**
-
-      - name: Build CombatAimFix
-        shell: pwsh
-        run: |
-          xmake build -y CombatAimFix
-          New-Item -ItemType Directory -Force -Path aimfix/F4SE/Plugins | Out-Null
-          Copy-Item build/windows/x64/releasedbg/CombatAimFix.dll aimfix/F4SE/Plugins/
-
-      - name: Upload CombatAimFix
-        uses: actions/upload-artifact@v4
-        with:
-          name: CombatAimFix
-          path: aimfix/**
-
       - name: Make release zip
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh

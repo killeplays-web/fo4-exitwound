@@ -26,30 +26,6 @@ target("ExitWound")
     -- the widescreen bars overlay (an empty movie the bars are drawn on; made by tools/make_bars_swf.py)
     add_installfiles("res/interface/ExitWoundBars.swf", { prefixdir = "Interface" })
 
--- WeaponFOV (Pip-Boy safe): a separate small plugin, a drop-in replacement for WeaponFOV 0.1.0 that keeps
--- the game's own first-person field of view for the Pip-Boy. Not part of Exit Wound.
-target("WeaponFOV")
-    set_version("0.3.0")
-    add_rules("commonlibf4.plugin", {
-        name = "WeaponFOV",
-        author = "jwvdqx",
-        description = "WeaponFOV - first-person weapon field of view, never applied to the Pip-Boy"
-    })
-    add_files("tools/weaponfov/main.cpp")
-    set_default(false)  -- built in its own workflow step
-
--- CombatAimFix: a separate small plugin that stops the companion combat cleanup crash
--- (CombatProjectileAimController holding a freed weapon node). Not part of Exit Wound.
-target("CombatAimFix")
-    set_version("1.1.0")
-    add_rules("commonlibf4.plugin", {
-        name = "CombatAimFix",
-        author = "jwvdqx",
-        description = "CombatAimFix - stops the aim controller cleanup crash (freed weapon node)"
-    })
-    add_files("tools/aimfix/main.cpp")
-    set_default(false)  -- built in its own workflow step
-
 -- Unit tests for the camera maths (src/core). Run by the workflow: xmake build exitwound_tests && xmake run exitwound_tests
 target("exitwound_tests")
     set_kind("binary")
