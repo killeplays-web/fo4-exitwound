@@ -9,7 +9,7 @@
     },
     {
       "type": "text",
-      "text": "Configure gameplay, slow motion, cameras and visuals. Advanced contains detailed tuning. Changes apply when you close the menu."
+      "text": "The camera cuts to the enemy and holds one angle as the body falls. Enable Wound camera to follow the part you hit."
     }
   ],
   "pages": [
@@ -30,46 +30,15 @@
           }
         },
         {
-          "id": "bBulletFlight:Camera",
-          "text": "Bullet flight",
-          "type": "switcher",
-          "help": "On: the camera flies with the bullet, then circles the victim. Off: circles only.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
           "id": "fChance:Trigger",
           "text": "Any kill (%)",
           "type": "slider",
-          "help": "Chance of a killcam for any kill.",
+          "help": "Base chance for a killcam. A higher chance under Kill filters takes priority.",
           "valueOptions": {
             "min": 0,
             "max": 100,
             "step": 1,
             "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iStartOn:Trigger",
-          "text": "Start",
-          "type": "dropdown",
-          "help": "When someone dies waits for a confirmed kill. On the killing shot predicts lethal gun hits from recent damage. Realtime VATS always waits for a confirmed kill.",
-          "valueOptions": {
-            "options": [
-              "When someone dies",
-              "On the killing shot"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "bFullDeath:Camera",
-          "text": "Dynamic death aftermath",
-          "type": "switcher",
-          "help": "After the shot, the camera stays on the victim until their death animation has played out (death animation mods included), at the speed below. Off: the killcam ends with the shot. Not for quick realtime VATS killcams.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
           }
         },
         {
@@ -99,10 +68,10 @@
           }
         },
         {
-          "id": "bShowPlayer:Camera",
-          "text": "Show your character",
+          "id": "bFullDeath:Camera",
+          "text": "Dynamic death aftermath",
           "type": "switcher",
-          "help": "In first person the free camera may not draw your body (only floating arms). On: the killcam switches to third person for the shot and back to first person after. Turn off if switching back misbehaves.",
+          "help": "Stay with the victim until the body settles or the time limit expires. Quick VATS killcams skip this part.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
@@ -111,12 +80,78 @@
           "id": "fDeathWatchMax:Camera",
           "text": "Longest death watch (s)",
           "type": "slider",
-          "help": "The camera leaves when the body stops moving. This is the upper limit, in real seconds.",
+          "help": "Maximum time to watch the death animation after the shot. Holding the slow button extends it.",
           "valueOptions": {
             "min": 2,
             "max": 20,
             "step": 1,
             "sourceType": "ModSettingFloat"
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Camera",
+      "content": [
+        {
+          "type": "section",
+          "text": "Camera"
+        },
+        {
+          "id": "fCameraDistance:Camera",
+          "text": "Camera distance (%)",
+          "type": "slider",
+          "help": "Set the distance from the enemy or wound. Lower values give a closer view.",
+          "valueOptions": {
+            "min": 30,
+            "max": 200,
+            "step": 5,
+            "sourceType": "ModSettingFloat"
+          }
+        },
+        {
+          "id": "bFocusWound:Camera",
+          "text": "Wound camera",
+          "type": "switcher",
+          "help": "Follow the struck body part from a fixed angle. If that part is missing or detached, the view follows the torso. Turn off for the normal enemy view.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bAvoidWalls:Camera",
+          "text": "Keep out of walls",
+          "type": "switcher",
+          "help": "Move closer to avoid walls and lift the camera above the floor without turning.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bWidescreen:Camera",
+          "text": "Widescreen",
+          "type": "switcher",
+          "help": "Add cinematic black bars and hide both the HUD and overlays.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bHideHUD:Camera",
+          "text": "Hide the HUD",
+          "type": "switcher",
+          "help": "Hides the HUD during killcams. It always comes back afterwards.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bHideOverlays:Camera",
+          "text": "Hide other overlays",
+          "type": "switcher",
+          "help": "With Hide HUD enabled, hide mod widgets and VATS Unchained target labels. Also hides the target highlight on the supported RD 1.3.0 build.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
           }
         }
       ]
@@ -144,7 +179,7 @@
           "id": "fDeathSpeed:Camera",
           "text": "Death speed (%)",
           "type": "slider",
-          "help": "Game speed while the death plays out. At the killcam's own slow motion a death animation would take minutes, so it speeds up after the shot.",
+          "help": "Game speed while watching the death animation. It cannot be slower than the shot speed.",
           "valueOptions": {
             "min": 5,
             "max": 100,
@@ -165,7 +200,7 @@
           "id": "iHoldButton:Camera",
           "text": "Slow button",
           "type": "dropdown",
-          "help": "The game action to hold. Jump is paused during killcams anyway, so holding it does nothing else; Aim, Sprint, Sneak and Ready weapon still do their own job too.",
+          "help": "Hold this action to slow the scene. It uses your current key or controller binding and may also trigger the original action.",
           "valueOptions": {
             "options": [
               "Jump",
@@ -180,282 +215,11 @@
       ]
     },
     {
-      "pageDisplayName": "Cameras",
+      "pageDisplayName": "Kill filters",
       "content": [
         {
           "type": "section",
-          "text": "Cameras"
-        },
-        {
-          "id": "fCameraDistance:Camera",
-          "text": "Camera distance (%)",
-          "type": "slider",
-          "help": "How far the moving shots stand back. Lower = closer, so shots never look too far out.",
-          "valueOptions": {
-            "min": 30,
-            "max": 200,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "bFocusWound:Camera",
-          "text": "Focus on the wound",
-          "type": "switcher",
-          "help": "The camera frames the body part that was hit and follows it as the body falls: headshots frame the head (closer), arm and leg hits lean toward the limb, torso hits stay central. Works for any creature (the race's own body part data). With VATS Unchained, the body part you selected is the one that gets hit. Off: the middle of the body.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bAvoidWalls:Camera",
-          "text": "Keep out of walls",
-          "type": "switcher",
-          "help": "Moving shots (circling, overview): the camera slides in front of walls and ceilings instead of going through them, and back out when they're gone.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        }
-      ]
-    },
-    {
-      "pageDisplayName": "Visuals",
-      "content": [
-        {
-          "type": "section",
-          "text": "Visuals"
-        },
-        {
-          "id": "iFovStyle:Camera",
-          "text": "Field of view moves",
-          "type": "dropdown",
-          "help": "The lens moves with each shot: wide while flying with the bullet and a punch in as it hits, a slow push in while circling, a security camera zooming in on the kill, a long lens for the death close-up. Your own field of view is put back exactly afterwards.",
-          "valueOptions": {
-            "options": [
-              "Off",
-              "Subtle",
-              "Normal",
-              "Strong"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fTilt:Camera",
-          "text": "Tilt (deg)",
-          "type": "slider",
-          "help": "Camera tilt while circling.",
-          "valueOptions": {
-            "min": 0,
-            "max": 20,
-            "step": 1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iShake:Camera",
-          "text": "Camera shake",
-          "type": "dropdown",
-          "help": "Handheld: a light, quick handheld wobble. Idle sway: a slow, wandering drift, like an idle camera breathing. Impact: a jolt at the start that dies away. Handheld + impact: both.",
-          "valueOptions": {
-            "options": [
-              "Off",
-              "Handheld",
-              "Idle sway",
-              "Impact",
-              "Handheld + impact"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fShakeStrength:Camera",
-          "text": "Shake strength",
-          "type": "slider",
-          "help": "How strong the camera shake is (1 = normal).",
-          "valueOptions": {
-            "min": 0,
-            "max": 3,
-            "step": 0.1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "bWidescreen:Camera",
-          "text": "Widescreen",
-          "type": "switcher",
-          "help": "Cinematic black bars during killcams, and every HUD element and other mods' overlays hidden (whatever the two settings below say). Everything comes back afterwards.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "iBarShape:Camera",
-          "text": "Bar size",
-          "type": "dropdown",
-          "help": "The shape of the picture between the bars, worked out for your screen's real shape: 16:9, 16:10 (Steam Deck, 1920x1200), 21:9, 32:9, 4:3. A 16:10 screen gets taller bars than 16:9 for the same shape; a screen that's already that wide (21:9 at 2.39:1) gets none. Custom: the height below, the same on every screen.",
-          "valueOptions": {
-            "options": [
-              "2.39:1 (cinema)",
-              "2.00:1",
-              "1.85:1",
-              "Custom"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fBarSize:Camera",
-          "text": "Custom bar height (%)",
-          "type": "slider",
-          "help": "Bar size Custom: each bar's height, in percent of the screen height.",
-          "valueOptions": {
-            "min": 0,
-            "max": 30,
-            "step": 0.5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "iBarAnimation:Camera",
-          "text": "Bar animation",
-          "type": "dropdown",
-          "help": "Slide: the bars slide in when a killcam starts and out when it ends. Instant: they appear and go at once.",
-          "valueOptions": {
-            "options": [
-              "Slide",
-              "Instant"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "fBarSlideTime:Camera",
-          "text": "Slide time (s)",
-          "type": "slider",
-          "help": "How long the bars take to slide in and out.",
-          "valueOptions": {
-            "min": 0.05,
-            "max": 2,
-            "step": 0.05,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "bHideHUD:Camera",
-          "text": "Hide the HUD",
-          "type": "switcher",
-          "help": "Hides the HUD during killcams. It always comes back afterwards.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bHideOverlays:Camera",
-          "text": "Hide other overlays",
-          "type": "switcher",
-          "help": "With Hide HUD enabled, hide mod widgets and VATS Unchained target labels. Also hides the target highlight on the supported RD 1.3.0 build.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        }
-      ]
-    },
-    {
-      "pageDisplayName": "Compatibility",
-      "content": [
-        {
-          "type": "section",
-          "text": "Compatibility"
-        },
-        {
-          "id": "bThirdPerson:Trigger",
-          "text": "In third person",
-          "type": "switcher",
-          "help": "Also when you play in third person.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bInPowerArmor:Trigger",
-          "text": "In Power Armor",
-          "type": "switcher",
-          "help": "Also while you wear Power Armor.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bInSlowMotion:Trigger",
-          "text": "During other slow motion",
-          "type": "switcher",
-          "help": "Allow killcams during Jet or another slowdown. Exit Wound leaves the speed alone if another effect takes over.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "bInRealtimeVATS:Trigger",
-          "text": "During realtime VATS",
-          "type": "switcher",
-          "help": "Use confirmed kills during realtime VATS. Firing replay and prediction stay off. Switching targets on supported RD 1.3.0 ends the scene so you can keep firing.",
-          "valueOptions": {
-            "sourceType": "ModSettingBool"
-          }
-        },
-        {
-          "id": "iRealtimeKillcam:Trigger",
-          "text": "Realtime VATS killcams",
-          "type": "dropdown",
-          "help": "Full: the normal killcam. Quick: a short one (length below), so you're back in the fight sooner and Gun Fu chains keep flowing. Last enemy only: during realtime VATS only the kill that ends the fight gets one.",
-          "valueOptions": {
-            "options": [
-              "Full",
-              "Quick",
-              "Last enemy only"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "iVATSThirdPerson:Trigger",
-          "text": "Third person during VATS",
-          "type": "dropdown",
-          "help": "Switch to third person when VATS starts and back to first person when it's over (only if Exit Wound did the switch). Realtime VATS: VATS Unchained's. Fallout's VATS: the vanilla one.",
-          "valueOptions": {
-            "options": [
-              "Off",
-              "Realtime VATS",
-              "Fallout's VATS",
-              "Both"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        },
-        {
-          "id": "iVatsSmooth:Trigger",
-          "text": "Smooth VATS camera",
-          "type": "dropdown",
-          "help": "Third person during realtime VATS: the view follows with a delay instead of snapping each time VATS Unchained's view lock or Gun Fu turns you onto a new target. The camera turns around you by the same amount, so you stay in frame. Eases back onto the normal camera when realtime VATS ends. With True Third Person it only works while the game's camera is in use (OnlyWhenRelaxed=1 with your gun ready).",
-          "valueOptions": {
-            "options": [
-              "Off",
-              "Light",
-              "Medium",
-              "Heavy"
-            ],
-            "sourceType": "ModSettingInt"
-          }
-        }
-      ]
-    },
-    {
-      "pageDisplayName": "Advanced",
-      "content": [
-        {
-          "type": "section",
-          "text": "Advanced"
+          "text": "Kill filters"
         },
         {
           "id": "fChanceSneak:Trigger",
@@ -554,105 +318,101 @@
           }
         },
         {
-          "id": "fMinDistance:Trigger",
-          "text": "Closest kill (units)",
-          "type": "slider",
-          "help": "Only kills at least this far away. 100 units = about 1.4 m. 0 = any.",
-          "valueOptions": {
-            "min": 0,
-            "max": 5000,
-            "step": 50,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fMaxDistance:Trigger",
-          "text": "Furthest kill (units)",
-          "type": "slider",
-          "help": "Only kills no further than this.",
-          "valueOptions": {
-            "min": 500,
-            "max": 30000,
-            "step": 500,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
           "id": "bRequireYourHit:Trigger",
-          "text": "Only your own kills",
+          "text": "Require a recent hit",
           "type": "switcher",
-          "help": "Only kills where you hit the victim yourself within the time below. Other mods can credit you with kills you didn't make (companion XP sharing, for example), and an enemy you froze or stunned can die much later from damage over time: those don't get a killcam.",
+          "help": "Require a recent hit from you. This filters out shared kill credit and delayed damage.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Compatibility",
+      "content": [
+        {
+          "type": "section",
+          "text": "Compatibility"
+        },
+        {
+          "id": "bThirdPerson:Trigger",
+          "text": "In third person",
+          "type": "switcher",
+          "help": "Also when you play in third person.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
         },
         {
-          "id": "fHitWindow:Trigger",
-          "text": "Your hit within (s)",
-          "type": "slider",
-          "help": "How recently you must have hit the victim. Raise it for slow projectiles or burning/bleeding kills you want to count.",
-          "valueOptions": {
-            "min": 0.2,
-            "max": 10,
-            "step": 0.1,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "fPredictMargin:Trigger",
-          "text": "Killing shot: certainty (%)",
-          "type": "slider",
-          "help": "Only start on the shot if this percent of your recent damage is already enough to kill. Lower = fewer wrong guesses, but fewer killing-shot starts.",
-          "valueOptions": {
-            "min": 30,
-            "max": 150,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
-          }
-        },
-        {
-          "id": "bShowCamera:General",
-          "text": "Show which camera",
+          "id": "bInPowerArmor:Trigger",
+          "text": "In Power Armor",
           "type": "switcher",
-          "help": "After each killcam, a message names the camera that was used and how long each part took (shot + death + glide). Handy while setting things up.",
+          "help": "Also while you wear Power Armor.",
           "valueOptions": {
             "sourceType": "ModSettingBool"
           }
         },
         {
-          "id": "fChaseDistance:Trigger",
-          "text": "Follow distance (units)",
-          "type": "slider",
-          "help": "How far behind the projectile the camera rides.",
+          "id": "bInSlowMotion:Trigger",
+          "text": "During other slow motion",
+          "type": "switcher",
+          "help": "Allow killcams during Jet or another slowdown. Exit Wound leaves the speed alone if another effect takes over.",
           "valueOptions": {
-            "min": 15,
-            "max": 300,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
+            "sourceType": "ModSettingBool"
           }
         },
         {
-          "id": "fBulletSpin:Camera",
-          "text": "Bullet roll (deg)",
-          "type": "slider",
-          "help": "Roll as the camera leaves the muzzle, fading out as it flies.",
+          "id": "bInRealtimeVATS:Trigger",
+          "text": "During realtime VATS",
+          "type": "switcher",
+          "help": "Wait for a confirmed kill in realtime VATS. Switching targets on supported RD 1.3.0 ends the scene.",
           "valueOptions": {
-            "min": 0,
-            "max": 180,
-            "step": 5,
-            "sourceType": "ModSettingFloat"
+            "sourceType": "ModSettingBool"
           }
         },
         {
-          "id": "fCircleSpeed:Camera",
-          "text": "Circle speed (deg/s)",
-          "type": "slider",
-          "help": "How fast the camera circles the victim.",
+          "id": "iRealtimeKillcam:Trigger",
+          "text": "Realtime VATS killcams",
+          "type": "dropdown",
+          "help": "Quick shortens the shot to 1.2 seconds. Last enemy only waits for the end of a fight.",
           "valueOptions": {
-            "min": 0,
-            "max": 90,
-            "step": 1,
-            "sourceType": "ModSettingFloat"
+            "options": [
+              "Full",
+              "Quick",
+              "Last enemy only"
+            ],
+            "sourceType": "ModSettingInt"
+          }
+        },
+        {
+          "id": "iVATSThirdPerson:Trigger",
+          "text": "Third person during VATS",
+          "type": "dropdown",
+          "help": "Switch to third person when VATS starts and back to first person when it's over (only if Exit Wound did the switch). Realtime VATS: VATS Unchained's. Fallout's VATS: the vanilla one.",
+          "valueOptions": {
+            "options": [
+              "Off",
+              "Realtime VATS",
+              "Fallout's VATS",
+              "Both"
+            ],
+            "sourceType": "ModSettingInt"
+          }
+        },
+        {
+          "id": "iVatsSmooth:Trigger",
+          "text": "Smooth VATS camera",
+          "type": "dropdown",
+          "help": "Third person during realtime VATS: the view follows with a delay instead of snapping each time VATS Unchained's view lock or Gun Fu turns you onto a new target. The camera turns around you by the same amount, so you stay in frame. Eases back onto the normal camera when realtime VATS ends. With True Third Person it only works while the game's camera is in use (OnlyWhenRelaxed=1 with your gun ready).",
+          "valueOptions": {
+            "options": [
+              "Off",
+              "Light",
+              "Medium",
+              "Heavy"
+            ],
+            "sourceType": "ModSettingInt"
           }
         }
       ]

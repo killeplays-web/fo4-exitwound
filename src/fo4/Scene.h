@@ -67,13 +67,8 @@ namespace
 			return false;
 		}
 
-		// What the camera frames: the middle of the body, or (Focus on the wound) the body part that was hit.
-		// Headshots frame the head itself, arm and leg hits lean toward the limb, torso hits stay central.
-		// a_radius comes back smaller for a head (a tighter shot).
-		// The middle is the torso's own skeleton node when there is one: the 3D's bounding sphere grows to take
-		// in gore and severed limbs as they fly off, and its middle can end up in the air between them.
-		// a_size: the victim's size as measured at the start (0: measure now). A limb further from the torso
-		// than a body can reach has come off: the torso is framed instead.
+		// Use the torso or the struck part of this victim's skeleton.
+		// Keep the original scale when debris enlarges the bounds.
 		bool Focus(RE::TESObjectREFR* a_ref, int a_limb, kc::V3& a_out, float& a_radius, float a_size = 0.0f)
 		{
 			kc::V3 centre;
@@ -81,83 +76,23 @@ namespace
 			if (!Body(a_ref, centre, radius)) {
 				return false;
 			}
+			// Validate the torso against the current bounds before capping their
+			// radius. Flying debris can shift the sphere far from the skeleton.
+			const float liveRadius = radius;
 			if (a_size > 0.0f) {
 				radius = std::min(radius, a_size);  // the sphere only grows from gore: keep the body's size
 			}
-			if (kc::V3 torso; LimbPoint(a_ref, kTorso, torso) && kc::Len(torso - centre) < 4.0f * radius + 100.0f) {
+			if (kc::V3 torso; LimbPoint(a_ref, kTorso, torso) && kc::Len(torso - centre) < 1.5f * liveRadius + 100.0f) {
 				centre = torso;
 			}
-			a_out = centre;
-			a_radius = radius;
 			kc::V3 limb;
-			if (!g_cfg.focusWound || a_limb < 0 || a_limb == kTorso || !LimbPoint(a_ref, a_limb, limb) ||
-				kc::Len(limb - centre) > 1.3f * radius + 40.0f) {
-				return true;
-			}
-			if (IsHeadLimb(a_limb)) {
-				a_out = limb;
-				a_radius = std::max(20.0f, radius * 0.55f);
-			} else {
-				a_out = kc::Lerp(centre, limb, 0.6f);
-				a_radius = std::max(25.0f, radius * 0.8f);
+			const bool wound = g_cfg.focusWound && a_limb > kTorso && LimbPoint(a_ref, a_limb, limb);
+			a_out = kc::SelectFocus(centre, wound ? &limb : nullptr, radius);
+			a_radius = radius;
+			if (wound && kc::Len(a_out - centre) > 0.01f) {
+				a_radius = std::max(20.0f, radius * (IsHeadLimb(a_limb) ? 0.55f : 0.8f));
 			}
 			return true;
-		}
-
-		// The equipped gun's bullet speed as loaded now (weapon mods, ammo and ballistics mods included):
-		// game units per second, 0 = hits at once. The live projectile overrides this once it exists.
-		float EquippedBulletSpeed(RE::PlayerCharacter* a_player)
-		{
-			if (!a_player) {
-				return 0.0f;
-			}
-			RE::BGSObjectInstance inst{ nullptr, nullptr };
-			a_player->GetEquippedItem(&inst, RE::BGSEquipIndex{ 0 });
-			auto weap = inst.object ? inst.object->As<RE::TESObjectWEAP>() : nullptr;
-			if (!weap || !weap->IsGunWeapon()) {
-				return 0.0f;
-			}
-			auto idata = static_cast<const RE::TESObjectWEAP::InstanceData*>(inst.instanceData.get());
-			const RE::BGSProjectile* proj = nullptr;
-			if (idata && idata->rangedData && idata->rangedData->overrideProjectile) {
-				proj = idata->rangedData->overrideProjectile;
-			} else if (weap->weaponData.rangedData && weap->weaponData.rangedData->overrideProjectile) {
-				proj = weap->weaponData.rangedData->overrideProjectile;
-			} else if (const RE::TESAmmo* ammo = idata && idata->ammo ? idata->ammo : weap->weaponData.ammo) {
-				proj = ammo->data.projectile;
-			}
-			if (!proj) {
-				return 0.0f;
-			}
-			const std::uint32_t type = proj->data.flags >> 16;  // 1 missile, 2 lobber, 4 beam, 8 flame, 0x10 cone, 0x40 arrow
-			const bool          hitscan = (proj->data.flags & 1) != 0;
-			const bool          flies = (type == 1 || type == 2 || type == 0x40) && !hitscan;
-			return flies && std::isfinite(proj->data.speed) && proj->data.speed > 100.0f ? proj->data.speed : 0.0f;
-		}
-
-		// The projectile you just fired: a projectile reference near you, fired by you, that has only just
-		// started moving (the freshest one). Nothing found: nullptr (some weapons hit instantly).
-		RE::NiPointer<RE::TESObjectREFR> FreshProjectile(RE::PlayerCharacter* a_player)
-		{
-			RE::NiPointer<RE::TESObjectREFR> best;
-			auto cell = a_player ? a_player->GetParentCell() : nullptr;
-			if (!cell) {
-				return best;
-			}
-			float bestMoved = 1e9f;
-			cell->ForEachReferenceInRange(a_player->data.location, 6000.0f, [&](RE::TESObjectREFR* a_ref) {
-				using E = RE::ENUM_FORM_ID;
-				if (a_ref && !a_ref->IsDeleted() && a_ref->Is(E::kPMIS, E::kPARW, E::kPGRE, E::kPFLA, E::kPCON)) {
-					auto proj = static_cast<RE::Projectile*>(a_ref);
-					const auto shooter = proj->shooter.get();
-					if (shooter && shooter.get() == a_player && proj->impacts.empty() && proj->distanceMoved < bestMoved && proj->distanceMoved < 3000.0f) {
-						bestMoved = proj->distanceMoved;
-						best = RE::NiPointer<RE::TESObjectREFR>(a_ref);
-					}
-				}
-				return RE::BSContainer::ForEachResult::kContinue;
-			});
-			return best;
 		}
 
 		// Someone's head: the skeleton's head node when there is one, else the top of their body.

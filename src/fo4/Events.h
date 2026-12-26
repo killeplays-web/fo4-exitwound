@@ -3,7 +3,7 @@
 // Part of the plugin's single build unit: included in order by main.cpp.
 //
 // Fallout sends a hit event for every hit and a death event when someone dies. Your last hit on each
-// target is remembered (what hit them, from where, sneak attack, critical...). When one of them dies
+// target is remembered (weapon, body part, sneak attack, critical...). When one of them dies
 // with you as the killer, the next frame decides: settings, chance, cooldown, then the killcam.
 
 namespace
@@ -20,31 +20,22 @@ namespace
 		struct LastHit
 		{
 			std::uint32_t target{ 0 };
-			std::uint32_t gun{ 0 };
 			long long     ms{ 0 };
 			int           kind{ kGun };
 			bool          sneak{ false };
 			bool          critical{ false };
 			int           limb{ -1 };  // the body part hit (-1 = not known)
-			bool          hasDir{ false };
-			kc::V3        dir;  // the bullet's direction
 		};
 
 		std::mutex    g_lock;
-		LastHit       g_last;
 		std::unordered_map<std::uint32_t, LastHit> g_hits;  // your latest hit on each target (recent ones only)
-		std::unordered_map<std::uint32_t, float> g_damage;  // weapon form -> damage your recent hits with it did
-		long long     g_shotSeen{ 0 };
 		std::unordered_map<std::uint32_t, long long> g_deaths;  // victim -> when their death was first seen
 
 		void Reset()
 		{
 			std::scoped_lock lock(g_lock);
 			g_hits.clear();
-			g_damage.clear();
 			g_deaths.clear();
-			g_last = {};
-			g_shotSeen = 0;
 		}
 
 		int KindOf(const RE::TESObjectWEAP* a_weap, bool a_projectile)
@@ -92,35 +83,15 @@ namespace
 					}
 					h.sneak = hd.flags.any(RE::HitData::Flag::kSneakAttack);
 					h.critical = hd.flags.any(RE::HitData::Flag::kCritical);
-					// learn what this weapon really does (armour, perks, legendary effects all included)
-					if (weap && std::isfinite(hd.healthDamage) && hd.healthDamage > 0.0f && hd.healthDamage < 100000.0f) {
-						std::scoped_lock lock(g_lock);
-						float& d = g_damage[weap->GetFormID()];
-						d = d <= 0.0f ? hd.healthDamage : d * 0.7f + hd.healthDamage * 0.3f;
-					}
 					const auto limb = std::to_underlying(hd.damageLimb.get());
 					h.limb = limb < 26 ? static_cast<int>(limb) : -1;
-					// the impact's velocity is the bullet's direction (DamageImpactData: location 0x00,
-					// normal 0x10, velocity 0x20; its members aren't public in CommonLibF4)
-					float vel[3]{};
-					std::memcpy(vel, reinterpret_cast<const std::byte*>(&hd.impactData) + 0x20, sizeof(vel));
-					const kc::V3 v{ vel[0], vel[1], vel[2] };
-					if (kc::Finite(v) && kc::Len(v) > 100.0f) {
-						h.dir = kc::Norm(v);
-						h.hasDir = true;
-					}
 				} else {
 					if (auto src = RE::TESForm::GetFormByID(a_event.sourceFormID)) {
 						weap = src->As<RE::TESObjectWEAP>();
 					}
 					h.kind = KindOf(weap, a_event.projectileFormID != 0);
 				}
-				if (weap && h.kind == kGun && weap->IsGunWeapon()) h.gun = weap->GetFormID();
-				if (h.target == Killcam::g_awaitVictim.load()) {
-					Killcam::g_awaitHitMs = h.ms;  // a killcam started on the shot: the shot arrived
-				}
 				std::scoped_lock lock(g_lock);
-				g_last = h;
 				g_hits[h.target] = h;
 				if (g_hits.size() > 64) {  // keep it small: forget hits older than 10 s
 					for (auto it = g_hits.begin(); it != g_hits.end();) {
@@ -235,128 +206,7 @@ namespace
 			if (RandomPercent() >= chance) {
 				return;
 			}
-			Killcam::Start(a_victim.get(), h.kind, h.limb, h.hasDir ? &h.dir : nullptr);
-		}
-
-		// ---- start on the killing shot (iStartOn 1), every frame (main thread)
-		void PollShot()
-		{
-			// while a killcam started on the shot plays: take the body part from the hit as soon as it lands
-			if (Killcam::g_active.load() && Killcam::g_run.limb < 0 && Killcam::g_run.victim) {
-				std::scoped_lock lock(g_lock);
-				if (g_last.target == Killcam::g_run.victim->GetFormID() && g_last.limb >= 0) {
-					Killcam::g_run.limb = g_last.limb;
-				}
-			}
-			const long long shot = SlowHold::g_shotMs.load();
-			if (g_cfg.startOn != 1 || shot == 0 || shot == g_shotSeen) {
-				return;
-			}
-			g_shotSeen = shot;
-			// Burst fire and Gun Fu can aim somewhere other than the crosshair.
-			// In realtime VATS, let the actual death event choose the victim.
-			if (NowMs() - shot > 200 || !g_cfg.guns || VU::RealtimeActive() || NotNow()) {
-				return;
-			}
-			auto player = RE::PlayerCharacter::GetSingleton();
-			auto cam = RE::PlayerCamera::GetSingleton();
-			auto lists = RE::ProcessLists::GetSingleton();
-			if (!player || !cam || !cam->currentState || !lists) {
-				return;
-			}
-			// the gun in your hands, and what it's been doing
-			RE::BGSObjectInstance inst{ nullptr, nullptr };
-			player->GetEquippedItem(&inst, RE::BGSEquipIndex{ 0 });
-			auto weap = inst.object ? inst.object->As<RE::TESObjectWEAP>() : nullptr;
-			if (!weap || !weap->IsGunWeapon()) {
-				return;
-			}
-			const float bulletSpeed = Scene::EquippedBulletSpeed(player);
-			float damage = 0.0f;
-			{
-				std::scoped_lock lock(g_lock);
-				if (auto it = g_damage.find(weap->GetFormID()); it != g_damage.end()) {
-					damage = it->second;
-				}
-			}
-			if (damage <= 0.0f) {
-				return;  // no hit with this gun yet: nothing to go on
-			}
-			// who's on your aim line: the camera's own forward direction (third person: where the crosshair is)
-			kc::V3 eye = cam->cameraRoot ? ToV3(cam->cameraRoot->world.translate) : ToV3(player->data.location) + kc::V3{ 0, 0, 120 };
-			kc::V3 dir = kc::AnglesToDir({ player->data.angle.z, player->data.angle.x, 0.0f });
-			if (cam->cameraRoot) {
-				const auto& m = cam->cameraRoot->world.rotate.entry;
-				// the camera's forward axis (its local Y) in the world: a column or a row of the matrix depending on
-				// how the engine stores it, so take whichever is closer to where you're facing
-				const kc::V3 col{ m[0].y, m[1].y, m[2].y };
-				const kc::V3 row{ m[1].x, m[1].y, m[1].z };
-				const kc::V3 fwd = kc::Dot(col, dir) >= kc::Dot(row, dir) ? col : row;
-				if (kc::Finite(fwd) && kc::Len(fwd) > 0.5f && kc::Dot(kc::Norm(fwd), dir) > 0.5f) {
-					dir = kc::Norm(fwd);
-				}
-			}
-			RE::TESObjectREFR* best = nullptr;
-			float              bestAlong = 1e9f;
-			for (const auto& handle : lists->highActorHandles) {
-				const auto actor = handle.get();
-				if (!actor || actor.get() == player || actor->IsDead(false)) {
-					continue;
-				}
-				kc::V3 c;
-				float  r = 45.0f;
-				if (!Scene::Body(actor.get(), c, r) || !kc::OnAimLine(eye, dir, c, r)) {
-					continue;
-				}
-				const float along = kc::Dot(c - eye, dir);
-				if (along < bestAlong && along < g_cfg.maxDistance && Scene::ClearView(eye + dir * 30.0f, c, r)) {
-					bestAlong = along;
-					best = actor.get();
-				}
-			}
-			if (!best || bestAlong < g_cfg.minDistance) {
-				return;
-			}
-			auto        target = static_cast<RE::Actor*>(best);
-			auto        avs = RE::ActorValue::GetSingleton();
-			const float health = avs && avs->health ? target->GetActorValue(*avs->health) : 0.0f;
-			if (!kc::LikelyLethal(health, damage, g_cfg.predictMargin / 100.0f)) {
-				
-				return;
-			}
-			// the same chances as for kills
-			float       chance = g_cfg.chance;
-			const bool last = !Scene::EnemiesLeft(best);
-			if (last && g_cfg.chanceLastEnemy > chance) {
-				chance = g_cfg.chanceLastEnemy;
-			}
-			if (g_cfg.lastEnemyOnly && !last) {
-				return;
-			}
-			if (RandomPercent() >= chance) {
-				return;
-			}
-			Killcam::g_planKillingShot = true;
-			const bool started = Killcam::Start(best, kGun, -1, &dir);
-			Killcam::g_planKillingShot = false;
-			if (started) {
-				Killcam::g_run.awaitDeath = true;
-				Killcam::g_awaitHitMs = 0;
-				Killcam::g_awaitVictim = best->GetFormID();
-				auto& run = Killcam::g_run;
-				// a flying bullet takes a while to get there: wait for it (the live projectile refines this)
-				if (bulletSpeed > 0.0f) {
-					run.arrivalGame = bestAlong / bulletSpeed;
-					run.flightEnd = run.plan.style == kc::Style::kBullet ? kFlightSeconds : 0.5f;
-					if (run.plan.style == kc::Style::kBullet) {
-						run.plan.travel = kFlightSeconds;
-						run.plan.duration = std::max(run.plan.duration, run.plan.travel + 0.6f * kShotSeconds);
-						Killcam::SyncPose();
-					}
-				}
-				run.seekProjectile = true;  // found within a few frames, or the estimate above stays
-				run.seekUntilMs = NowMs() + 400;
-			}
+			Killcam::Start(a_victim.get(), h.limb);
 		}
 
 		class DeathSink : public RE::BSTEventSink<RE::TESDeathEvent>

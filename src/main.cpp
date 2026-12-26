@@ -2,7 +2,7 @@
 //
 // Layout: src/core/ holds the camera maths (no Fallout code, unit-tested in tests/).
 // src/fo4/ holds the Fallout side, one part per file, included here in order:
-//   Timing   (core) bullet flight speed and death animation detection
+//   Timing   (core) death animation detection
 //   Config   settings from the MCM ini files
 //   Compat   other mods it knows about (VATS Unchained, True Third Person)
 //   Scene    the victim's body, line of sight, "is the fight over", hiding the HUD, pausing your controls
@@ -52,7 +52,6 @@ namespace
 		done = true;
 		task->AddTaskPermanent([]() {
 			Killcam::Update();
-			Kills::PollShot();
 		});
 	}
 

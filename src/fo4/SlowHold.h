@@ -13,9 +13,7 @@ namespace
 {
 	namespace SlowHold
 	{
-		std::atomic_bool g_attacking{ false };
 		std::atomic_bool g_held{ false };
-		std::atomic<long long> g_shotMs{ 0 };  // a fresh press of Attack (start on the killing shot), 0 = none
 
 		const char* ActionName()
 		{
@@ -42,16 +40,6 @@ namespace
 				const char* name = a_event->QRawUserEvent().c_str();
 				if (!name) {
 					return;
-				}
-				// A trigger edge also marks the start of the short third-person pose capture.
-				if (std::string_view(name) == "PrimaryAttack"sv) {
-					const float value = a_event->QAnalogValue();
-					if (value > .5f) {
-						const bool previous = g_attacking.exchange(true);
-						if (!previous) g_shotMs = NowMs();
-					} else if (value < .25f) {
-						g_attacking = false;
-					}
 				}
 				if (!g_cfg.holdSlow || std::string_view(name) != ActionName()) {
 					return;
@@ -81,6 +69,6 @@ namespace
 		}
 
 		bool Held() { return g_cfg.holdSlow && g_held.load(); }
-		void Reset() { g_held = false; g_attacking = false; g_shotMs = 0; }
+		void Reset() { g_held = false; }
 	}
 }

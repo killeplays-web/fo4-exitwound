@@ -1,30 +1,31 @@
-# Exit Wound 0.9.0
+# Exit Wound 0.9.1
 
 Cinematic killcams for Fallout 4 (runtime 1.11.240, F4SE 0.7.9), as a native F4SE plugin.
 
 ## The killcam
 
-One camera. **Bullet flight** on: the camera flies with the shot, then circles the victim. Off: it circles
-only. Melee, explosive and close kills always circle.
+On a confirmed kill, the view cuts straight to the enemy. It holds the same angle while
+following the body and cuts back to gameplay when the scene ends.
 
-## Dynamic timing
+**Camera → Wound camera** follows the struck body part from that same fixed angle.
+If the part is missing or separates from the body, the camera follows the torso.
+**Camera distance** adjusts both views. Wall and floor avoidance can move the camera
+without turning it.
 
-- **Death animations**: the camera watches the victim's whole skeleton and leaves when it stops moving, so
-  animation mods of any length work. **Longest death watch** is the upper limit.
-- **Projectile mods** (Weapons of Fate and others): with **Start: On the killing shot**, the real projectile's
-  speed is measured in flight and the game speed is set so it arrives in about 1.5 seconds. With **When someone
-  dies** the bullet has already landed, so the retraced flight is only lengthened for slower ammunition.
+## Timing and controls
 
-## Controls during a killcam
-
-- **Keep moving** (default): walk and fire while the killcam plays. A flying bullet never slows the game below
-  1%, or below the slow motion speed while you hold fire.
-- **Hold to slow**: hold Jump (changeable) to run the killcam at 30% speed.
+- **Dynamic death aftermath** watches the skeleton until the body settles or the time limit expires.
+- **Keep moving** lets you walk and fire during the killcam.
+- **Hold to slow** runs the scene at 30% speed while you hold Jump or another selected action.
 
 ## Settings
 
-In game: Mod Config -> **Exit Wound**. Timing is set by slow motion speed, death animation speed, longest
-death watch and cooldown. Widescreen bars are optional.
+Open **Mod Config → Exit Wound**. Wound camera uses the existing `bFocusWound` setting.
+New installs start with the normal enemy view. Older settings for bullet flight, prediction,
+orbit, tilt, shake, zoom effects and the timing readout are ignored.
+
+Distance filters, the recent hit window, player visibility and bar size and animation remain
+available in the INI. Values in `Data/MCM/Settings/ExitWound.ini` override packaged defaults.
 
 ## Install
 
@@ -36,7 +37,7 @@ death watch and cooldown. Widescreen bars are optional.
 ## Works with
 
 - **B.H.O.P.**: your momentum carries on through the killcam (in the air you keep flying, in slow motion).
-- **VATS Unchained RD 1.3.0** uses confirmed deaths during realtime VATS. Prediction stays off so burst fire continues normally. When Gun Fu or manual targeting switches to another actor, the camera yields. Losing the lock alone leaves the scene running.
+- **VATS Unchained RD 1.3.0** uses confirmed deaths during realtime VATS. When Gun Fu or manual targeting switches to another actor, the camera yields. Losing the lock alone leaves the scene running.
 - **Target highlight** follows the overlay setting. On the recognized stock 1.3.0 build, Exit Wound temporarily changes one branch displacement in memory to use the mod's own highlight cleanup path. The original byte is restored on exit. No DLL file is edited. Unknown builds use available exports and menu visibility only, without direct target or ownership checks.
 - **Slow motion** uses the live ownership flag on the recognized build. If VATS owned time, Exit Wound returns to 1x so VATS can resume its own speed. An external timer change ends Exit Wound's control. Other builds use the configured percentage as an estimate, reading the plugin INI, MCM defaults and MCM user settings in order.
 - **True Third Person** no longer forces the free camera. **Keep moving** uses the third-person camera with gameplay controls. If the camera conflicts with view lock, set `OnlyWhenRelaxed=1` in `TrueThirdPerson.ini`. Extra VATS smoothing stays off when TTP controls the camera.
@@ -52,9 +53,9 @@ death watch and cooldown. Widescreen bars are optional.
 
 Built for runtime 1.11.240 with CommonLibF4.
 
-- **Kills**: the game's hit event (what hit, from where, sneak, critical) and death event (who died, who
+- **Kills**: the game's hit event (weapon, body part, sneak, critical) and death event (who died, who
   killed them). The decision is made the frame after a death.
-- **Camera**: the free camera state's rotation and position (virtuals 0x0C/0x0D), hooked once and only
+- **Camera**: the third-person and free camera states' rotation and position (virtuals 0x0C/0x0D), hooked once and only
   used while a killcam plays.
 - **Camera rotation layout** is calibrated against the current first-person view.
 - **Every frame** uses an F4SE permanent task. The plugin does not write event traces.

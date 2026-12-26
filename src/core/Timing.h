@@ -1,41 +1,9 @@
 #pragma once
-// EXIT WOUND - Dynamic timing: how fast the game runs while a real bullet flies, and when a death is over.
-// Pure C++ (no Fallout code), unit-tested in tests/test_shot.cpp.
-
+// EXIT WOUND - Detect when the victim's body has settled.
 #include "KMath.h"
 
 namespace kc
 {
-	// Game speed that makes a bullet with a_eta GAME seconds left arrive in about a_realLeft REAL seconds.
-	// Whatever a ballistics mod does to the bullet's speed, the flight on screen stays about the same length.
-	inline float FlightSpeed(float a_eta, float a_realLeft, float a_max)
-	{
-		constexpr float kMin = 0.002f;
-		if (!std::isfinite(a_eta) || a_eta <= 0.0f) {
-			return std::max(kMin, a_max);
-		}
-		return std::clamp(a_eta / std::max(0.25f, a_realLeft), kMin, std::max(kMin, a_max));
-	}
-
-	// With your controls kept, the flight never slows the game so far that you stop moving (1%, as before),
-	// and while you hold the trigger it stays at the killcam's slow motion so your weapon keeps cycling.
-	inline float ControlFloor(float a_speed, bool a_keepControl, bool a_firing, float a_slow)
-	{
-		if (!a_keepControl) {
-			return a_speed;
-		}
-		return std::max(a_speed, a_firing ? a_slow : 0.01f);
-	}
-
-	// The flight path retraced after the hit: longer for distant shots and slower bullets.
-	// a_speed: game units per second, 0 = hitscan / unknown.
-	inline float RetraceTime(float a_dist, float a_speed)
-	{
-		const float base = a_dist / 3500.0f;
-		const float slow = a_speed > 0.0f ? std::clamp(std::sqrt(12000.0f / a_speed), 0.75f, 2.0f) : 1.0f;
-		return std::clamp(base * slow, 0.45f, 1.6f);
-	}
-
 	// Is the death over? Watches many points of the skeleton, so it works with any death animation mod:
 	// someone on their knees clutching a wound has a still torso but moving arms and head.
 	class SettleTracker
